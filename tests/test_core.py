@@ -15,11 +15,10 @@ def test_stake_capped():
 
 def test_limits_block_entry():
     assert risk.entry_allowed(1000, 0, 0)
-    assert not risk.entry_allowed(980, -20, 0)
+    assert risk.entry_allowed(1000, -19.99, 0)
+    assert not risk.entry_allowed(1000, -20, 0)
     assert not risk.entry_allowed(1000, 0, risk.MAX_OPEN)
     assert not risk.entry_allowed(0, 0, 0)
-    assert risk.entry_allowed(980, -19, 0)
-    assert not risk.entry_allowed(979, -21, 0)
 
 
 def frame(rsi, fast, slow):
