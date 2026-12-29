@@ -15,13 +15,7 @@ def stake(equity: float, min_stake: float | None) -> float:
 
 
 def entry_allowed(equity: float, day_pnl: float, open_count: int) -> bool:
-    """Block entries at the daily loss limit, using start-of-day equity as baseline.
-
-    day_pnl must include today's realized PnL and current unrealized PnL.
-    """
+    """Block entries when today's realized + unrealized PnL reaches 2% of current equity."""
     if equity <= 0 or open_count >= MAX_OPEN:
         return False
-    start_of_day_equity = equity - day_pnl
-    if start_of_day_equity <= 0:
-        return False
-    return day_pnl > -(start_of_day_equity * DAILY_LOSS)
+    return day_pnl > -(equity * DAILY_LOSS)
