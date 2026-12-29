@@ -1,0 +1,2 @@
+{"trading_mode": "spot", "margin_mode": "",
+ "exchange": {"pair_whitelist": ["BTC/USDT", "ETH/USDT"]}}
