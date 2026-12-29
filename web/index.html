@@ -1,0 +1,94 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Торговый бот · Demo</title>
+<style>
+body{background:#000;color:#fff;font:15px system-ui;max-width:720px;margin:auto;padding:16px}
+button,input{font:inherit;padding:12px;margin:4px 0;border:1px solid #fff;border-radius:6px;background:#000;color:#fff}
+button{background:#fff;color:#000;cursor:pointer}
+button.danger{background:#000;color:#fff;border:2px solid #fff;font-weight:700}
+pre{border:1px solid #444;padding:12px;white-space:pre-wrap;word-break:break-word;min-height:120px}
+[hidden]{display:none}
+</style>
+<h1>Торговый бот · Bybit Demo</h1>
+<div id="login">
+  <input id="user" placeholder="Логин"> <input id="pass" type="password" placeholder="Пароль">
+  <button id="enter">Войти</button>
+</div>
+<div id="panel" hidden>
+  <p id="state"></p>
+  <button data-act="start">Запустить</button>
+  <button data-act="pause">Пауза входов</button>
+  <button data-act="panic" class="danger">Аварийно закрыть всё</button><br>
+  <button data-view="status">Позиции</button>
+  <button data-view="balance">Баланс</button>
+  <button data-view="profit">Прибыль</button>
+  <button data-view="trades?limit=20">История</button>
+  <button data-view="show_config">Стратегия и режим</button>
+  <button data-view="locks">Блокировки риска</button>
+  <button data-view="logs?limit=30">Журнал</button>
+</div>
+<pre id="out"></pre>
+<script>
+const $ = id => document.getElementById(id);
+let access = "", refresh = "";
+const show = x => { $("out").textContent = typeof x === "string" ? x : JSON.stringify(x, null, 2); };
+
+async function api(path, method = "GET", body, retry = true) {
+  const res = await fetch("/api/v1/" + path, {
+    method,
+    headers: { Authorization: "Bearer " + access, "Content-Type": "application/json" },
+    body: body && JSON.stringify(body)
+  });
+  if (res.status === 401 && retry) {
+    const r = await fetch("/api/v1/token/refresh", { method: "POST", headers: { Authorization: "Bearer " + refresh } });
+    if (r.ok) { access = (await r.json()).access_token; return api(path, method, body, false); }
+  }
+  if (!res.ok) throw new Error("Ошибка " + res.status + ": " + await res.text());
+  return res.json();
+}
+
+async function login() {
+  const bytes = new TextEncoder().encode($("user").value + ":" + $("pass").value);
+  const res = await fetch("/api/v1/token/login", { method: "POST", headers: { Authorization: "Basic " + btoa(String.fromCharCode(...bytes)) } });
+  if (!res.ok) throw new Error("Вход не выполнен: " + res.status);
+  ({ access_token: access, refresh_token: refresh } = await res.json());
+  $("pass").value = ""; $("login").hidden = true; $("panel").hidden = false;
+  show(""); await state();
+}
+
+async function state() {
+  try {
+    const c = await api("show_config");
+    $("state").textContent = "Связь с ботом есть · состояние: " + c.state + " · Demo: " + (c.demo_trading ? "да" : "не подтверждён") + " · " + c.trading_mode;
+  } catch (e) { $("state").textContent = "Нет связи с ботом"; }
+}
+
+async function act(name) {
+  if (name === "panic") {
+    if (!confirm("Запретить новые входы и отправить команду закрытия ВСЕХ открытых позиций по рынку?")) return;
+    let pauseResult, exitResult, pauseError, exitError;
+    try { pauseResult = await api("pause", "POST"); }
+    catch (e) { pauseError = e.message; }
+    // Always attempt the emergency exit even if pausing new entries failed.
+    try { exitResult = await api("forceexit", "POST", { tradeid: "all", ordertype: "market" }); }
+    catch (e) { exitError = e.message; }
+    show({
+      message: "Аварийные команды обработаны. Обязательно проверьте открытые позиции в Bybit.",
+      pause: pauseError || pauseResult,
+      force_exit: exitError || exitResult
+    });
+  } else if (name === "pause") {
+    show(await api("pause", "POST"));
+  } else if (name === "start") {
+    show(await api("start", "POST"));
+  }
+  await state();
+}
+
+const run = fn => fn().catch(e => show(e.message));
+$("enter").onclick = () => run(login);
+document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => run(() => act(b.dataset.act)));
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => run(async () => show(await api(b.dataset.view))));
+setInterval(() => { if (access) state(); }, 10000);
+</script>
+</html>
