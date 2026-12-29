@@ -1,0 +1,18 @@
+services:
+  freqtrade:
+    image: freqtradeorg/freqtrade:2026.10
+    restart: unless-stopped
+    env_file: .env
+    volumes: ["./user_data:/freqtrade/user_data"]
+    command: >
+      trade --config user_data/config.json --strategy TrendStrategy
+      --db-url sqlite:////freqtrade/user_data/trades.sqlite
+      --logfile user_data/logs/bot.log
+  web:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on: [freqtrade]
+    ports: ["127.0.0.1:8080:80"]
+    volumes:
+      - ./web/index.html:/usr/share/nginx/html/index.html:ro
+      - ./web/nginx.conf:/etc/nginx/conf.d/default.conf:ro
