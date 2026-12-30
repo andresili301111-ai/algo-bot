@@ -5,23 +5,34 @@
 body{background:#000;color:#fff;font:15px system-ui;max-width:720px;margin:auto;padding:16px}
 button{font:inherit;padding:12px;margin:4px 0;border:1px solid #fff;border-radius:6px;background:#fff;color:#000;cursor:pointer}
 button:disabled{opacity:.55;cursor:wait}
-button.danger{background:#000;color:#fff;border:2px solid #fff;font-weight:700}
+button.danger{background:#000;color:#fff;border:2px solid #fff;font-weight:700}input,textarea{display:block;box-sizing:border-box;width:100%;margin:6px 0 12px;padding:12px;border:1px solid #555;border-radius:6px;background:#111;color:#fff;font:inherit}label{display:block;color:#ddd}form{margin:14px 0 18px}#credentials-state,#engine-state{min-height:1.4em;color:#fff}
 pre{border:1px solid #444;padding:12px;white-space:pre-wrap;word-break:break-word;min-height:120px}
 </style>
 <h1>Торговый бот · Bybit Demo</h1>
-<p id="state">Проверка соединения с торговым движком…</p>
+<p id="state">Проверка соединения с торговым движком…</p><p id="engine-state" aria-live="polite">Проверяем API движка…</p>
 <div id="panel">
   <button type="button" data-act="start">Запустить</button>
   <button type="button" data-act="pause">Пауза входов</button>
   <button type="button" data-act="panic" class="danger">Аварийно закрыть всё</button><br>
-  <button type="button" data-view="status">Позиции</button>
+  <button type="button" data-view="status">Статус / позиции</button>
   <button type="button" data-view="balance">Баланс</button>
-  <button type="button" data-view="profit">Прибыль</button>
-  <button type="button" data-view="trades?limit=20">История</button>
-  <button type="button" data-view="show_config">Стратегия и режим</button>
-  <button type="button" data-view="locks">Блокировки риска</button>
+  <button type="button" data-view="trades?limit=20">Сделки</button>
   <button type="button" data-view="logs?limit=30">Журнал</button>
 </div>
+<section aria-labelledby="credentials-heading">
+  <h2 id="credentials-heading">Bybit Demo Futures · USDT Perpetual</h2>
+  <p>Ключи проверяются через Bybit Demo API и сохраняются на сервере в зашифрованном виде. Разрешены только Contract Trade: Order и Position. Spot, Wallet, переводы и вывод должны быть отключены.</p>
+  <form id="credentials-form">
+    <label for="api-key">API Key</label>
+    <input id="api-key" name="apiKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="256">
+    <label for="api-secret">API Secret или RSA Private Key</label>
+    <textarea id="api-secret" name="apiSecret" autocomplete="off" required maxlength="16384" rows="3" placeholder="HMAC Secret или PEM Private Key"></textarea>
+    <button id="toggle-secret" type="button">Показать Secret</button>
+    <button id="credentials-submit" type="submit">Проверить и сохранить ключи</button>
+    <button id="remove-credentials" type="button" class="danger" hidden>Удалить сохранённые ключи</button>
+  </form>
+  <p id="credentials-state" aria-live="polite">Проверка подключения…</p>
+</section>
 <pre id="out">Сайт загружен. Проверяем доступность Freqtrade API…</pre>
 <script>
 "use strict";
@@ -113,4 +124,5 @@ document.addEventListener("click", event => {
 refreshState();
 setInterval(refreshState, 15000);
 </script>
+<script src="/browser-engine/credentials.js"></script>
 </html>
