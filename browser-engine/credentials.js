@@ -30,8 +30,8 @@
   }
 
   if (toggle) toggle.addEventListener("click", () => {
-    const visible = secretInput.type === "text";
-    secretInput.type = visible ? "password" : "text";
+    const visible = secretInput.style.webkitTextSecurity === "none";
+    secretInput.style.webkitTextSecurity = visible ? "disc" : "none";
     toggle.textContent = visible ? "Показать Secret" : "Скрыть Secret";
   });
 
