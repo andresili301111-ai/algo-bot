@@ -7,7 +7,7 @@
   const submit = document.getElementById("credentials-submit");
   const remove = document.getElementById("remove-credentials");
   const toggle = document.getElementById("toggle-secret");
-  const output = document.getElementById("output");
+  const output = document.getElementById("output") || document.getElementById("out");
   const engineState = document.getElementById("engine-state");
 
   const show = value => {
