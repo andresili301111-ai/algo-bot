@@ -59,7 +59,7 @@ export default {
    if(request.method!=="GET"&&request.method!=="HEAD")init.body=request.body;
    return fetch(new Request(upstream.toString(),init));
   }
-  if(url.pathname==="/"||url.pathname==="/index.html")return secureResponse(await valid(request,env)?HTML:LOGIN_HTML,200,{"content-type":"text/html; charset=utf-8"});
+  if(url.pathname==="/"||url.pathname==="/index.html"){if(!await valid(request,env))return secureResponse(LOGIN_HTML,200,{"content-type":"text/html; charset=utf-8"});return Response.redirect(new URL("/browser-engine/",url),302);}
   return new Response("Not found",{status:404});
  }
 };
