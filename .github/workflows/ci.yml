@@ -33,6 +33,6 @@ jobs:
         run: |
           docker run --rm \
             -e FREQTRADE__API_SERVER__ENABLED=false \
-            -v "$GITHUB_WORKSPACE/user_data:/freqtrade/user_data:ro" \
+            -v "$GITHUB_WORKSPACE/user_data:/freqtrade/user_data" \
             freqtradeorg/freqtrade:2026.10 \
             list-strategies --config user_data/config.json --strategy-path user_data/strategies
