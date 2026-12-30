@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import timezone
+from datetime import timedelta, timezone
 
 import talib.abstract as ta
 
@@ -22,8 +22,7 @@ class TrendStrategy(IStrategy):
     process_only_new_candles = True
     can_short = True
 
-    # Freqtrade expresses futures stoploss as a loss fraction of collateral.
-    # 0.30 collateral risk corresponds to a 0.30% underlying move at 100x.
+    # Futures stoploss is expressed as risk relative to collateral, not price.
     stoploss = -risk.MAX_STOP_PRICE_DISTANCE * risk.MAX_LEVERAGE
     minimal_roi = {}
     use_exit_signal = True
@@ -31,6 +30,7 @@ class TrendStrategy(IStrategy):
     trailing_stop = False
     position_adjustment_enable = False
     max_entry_position_adjustment = 0
+    stoploss_on_exchange_interval = 30
 
     order_types = {
         "entry": "limit",
@@ -56,7 +56,50 @@ class TrendStrategy(IStrategy):
             )
         if exchange.get("name") != "bybit":
             raise OperationalException("Эта стратегия настроена только для Bybit.")
-        self._last_entry_estimates = {}
+        self._leverage_tiers = {}
+        self._funding_reserves = {}
+        self._last_funding_refresh = None
+
+    def bot_start(self, **kwargs):
+        """Load exchange risk tiers once; no Demo entry without authoritative tier data."""
+        exchange = getattr(self.dp, "_exchange", None)
+        loader = getattr(exchange, "load_leverage_tiers", None)
+        if not callable(loader):
+            raise OperationalException("Bybit leverage-tier API unavailable; entries disabled.")
+        try:
+            self._leverage_tiers = loader() or {}
+        except Exception as exc:
+            raise OperationalException(
+                "Cannot load Bybit maintenance-margin tiers; entries disabled."
+            ) from exc
+        for pair in self.config["exchange"].get("pair_whitelist", []):
+            if not self._leverage_tiers.get(pair):
+                raise OperationalException(
+                    f"No Bybit maintenance-margin tiers for {pair}; entries disabled."
+                )
+            self._funding_reserves[pair] = risk.FUNDING_RESERVE_PER_8H
+
+    def bot_loop_start(self, current_time, **kwargs):
+        """Refresh funding estimates at most once per minute, not on every trade callback."""
+        if (
+            self._last_funding_refresh is not None
+            and current_time - self._last_funding_refresh < timedelta(minutes=1)
+        ):
+            return
+        self._last_funding_refresh = current_time
+        for pair in self.config["exchange"].get("pair_whitelist", []):
+            try:
+                data = self.dp.funding_rate(pair) or {}
+                rate = data.get("fundingRate")
+                if risk.finite(rate):
+                    self._funding_reserves[pair] = max(
+                        risk.FUNDING_RESERVE_PER_8H, abs(float(rate))
+                    )
+                else:
+                    self._funding_reserves[pair] = risk.FUNDING_RESERVE_PER_8H
+            except Exception:
+                # A conservative reserve is used if the funding feed is temporarily absent.
+                self._funding_reserves[pair] = risk.FUNDING_RESERVE_PER_8H
 
     @property
     def protections(self):
@@ -114,10 +157,7 @@ class TrendStrategy(IStrategy):
     ):
         # Never let Freqtrade silently clamp the requested leverage to a lower value.
         if not risk.finite(max_leverage) or max_leverage < risk.MAX_LEVERAGE:
-            logger.warning(
-                "ENTRY BLOCKED %s: Bybit maximum leverage %.4s is below required 100x",
-                pair, str(max_leverage),
-            )
+            logger.warning("ENTRY BLOCKED %s: Bybit maximum leverage is below 100x", pair)
             raise OperationalException(f"{pair}: 100x leverage is unavailable.")
         return risk.MAX_LEVERAGE
 
@@ -127,6 +167,14 @@ class TrendStrategy(IStrategy):
             return None
         value = dataframe.iloc[-1].get("atr")
         return float(value) if risk.finite(value) and value > 0 else None
+
+    def _maintenance_margin_rate(self, pair, notional):
+        tiers = self._leverage_tiers.get(pair)
+        return risk.maintenance_margin_rate_for_notional(tiers, notional)
+
+    def _funding_reserve(self, pair):
+        value = self._funding_reserves.get(pair, risk.FUNDING_RESERVE_PER_8H)
+        return value if risk.finite(value) and value >= 0 else risk.FUNDING_RESERVE_PER_8H
 
     def _daily_pnl(self, current_time):
         day = current_time.astimezone(timezone.utc).replace(
@@ -174,11 +222,8 @@ class TrendStrategy(IStrategy):
         atr = self._latest_atr(pair)
         if atr is None or not risk.finite(current_rate) or current_rate <= 0:
             return 0.0
-        stop_distance_pct = min(
-            (atr * risk.ATR_STOP_MULTIPLIER) / float(current_rate),
-            risk.MAX_STOP_PRICE_DISTANCE,
-        )
-        if stop_distance_pct < risk.MIN_STOP_PRICE_DISTANCE:
+        raw_stop_distance_pct = (atr * risk.ATR_STOP_MULTIPLIER) / float(current_rate)
+        if not risk.MIN_STOP_PRICE_DISTANCE <= raw_stop_distance_pct <= risk.MAX_STOP_PRICE_DISTANCE:
             return 0.0
 
         equity = self.wallets.get_total_stake_amount()
@@ -188,10 +233,11 @@ class TrendStrategy(IStrategy):
         available_margin = min(float(max_stake), remaining_margin)
         return risk.stake_for_risk(
             equity=equity,
-            stop_distance_pct=stop_distance_pct,
+            stop_distance_pct=raw_stop_distance_pct,
             leverage=float(leverage),
             min_stake=min_stake,
             available_margin=available_margin,
+            funding_reserve=self._funding_reserve(pair),
         )
 
     def confirm_trade_entry(
@@ -204,7 +250,7 @@ class TrendStrategy(IStrategy):
             if not risk.finite(rate) or rate <= 0:
                 return False
 
-            # One position per pair. Freqtrade owns order state and retry/reconciliation.
+            # One position per pair. Freqtrade remains the sole order-state manager.
             if any(t.pair == pair for t in Trade.get_trades_proxy(is_open=True)):
                 return False
 
@@ -217,25 +263,34 @@ class TrendStrategy(IStrategy):
             atr = self._latest_atr(pair)
             if atr is None:
                 return False
+            raw_stop_distance_pct = (atr * risk.ATR_STOP_MULTIPLIER) / float(rate)
+            if not risk.MIN_STOP_PRICE_DISTANCE <= raw_stop_distance_pct <= risk.MAX_STOP_PRICE_DISTANCE:
+                return False
             stop = risk.stop_price(float(rate), atr, side)
             if stop is None:
                 return False
 
+            notional = float(amount) * float(rate)
+            mmr = self._maintenance_margin_rate(pair, notional)
+            if mmr is None:
+                logger.warning("ENTRY BLOCKED %s: no matching Bybit risk tier for %.4f USDT", pair, notional)
+                return False
             safe_stop = risk.liquidation_safe_stop_price(
-                float(rate), side, risk.MAX_LEVERAGE
+                float(rate), side, risk.MAX_LEVERAGE, mmr
             )
             if safe_stop is None:
                 return False
             if (side == "long" and stop <= safe_stop) or (
                 side == "short" and stop >= safe_stop
             ):
-                logger.warning("ENTRY BLOCKED %s: ATR stop breaches liquidation buffer", pair)
+                logger.warning("ENTRY BLOCKED %s: ATR stop breaches tier-based liquidation buffer", pair)
                 return False
 
-            notional = float(amount) * float(rate)
             stake = notional / risk.MAX_LEVERAGE
+            funding_reserve = self._funding_reserve(pair)
             estimated = risk.estimate_pnl(
-                stake, risk.MAX_LEVERAGE, float(rate), float(stop), side
+                stake, risk.MAX_LEVERAGE, float(rate), float(stop), side,
+                funding_rate_per_8h=funding_reserve,
             )
             if estimated is None or estimated["net_pnl"] >= 0:
                 return False
@@ -254,9 +309,9 @@ class TrendStrategy(IStrategy):
 
             logger.info(
                 "ENTRY ESTIMATE %s %s 100x: notional=%.4f, margin=%.4f, "
-                "stop=%.8f, estimated_net_loss=%.6f, entry_cost=%.6f, "
+                "MMR=%.5f, estimated_net_loss=%.6f, entry_cost=%.6f, "
                 "exit_cost=%.6f, funding_reserve=%.6f",
-                pair, side, notional, stake, stop, estimated["net_pnl"],
+                pair, side, notional, stake, mmr, estimated["net_pnl"],
                 estimated["entry_cost"], estimated["exit_cost"],
                 estimated["funding_reserve"],
             )
@@ -305,6 +360,7 @@ class TrendStrategy(IStrategy):
                 entry_price=float(trade.open_rate),
                 exit_price=float(current_rate),
                 side="short" if trade.is_short else "long",
+                funding_rate_per_8h=self._funding_reserve(pair),
                 funding_periods=funding_periods,
             )
             if estimated is None:
@@ -335,6 +391,7 @@ class TrendStrategy(IStrategy):
                 entry_price=float(trade.open_rate),
                 exit_price=float(rate),
                 side="short" if trade.is_short else "long",
+                funding_rate_per_8h=self._funding_reserve(pair),
                 funding_periods=max(
                     1.0, (current_time - trade.open_date_utc).total_seconds() / 28800.0
                 ),
