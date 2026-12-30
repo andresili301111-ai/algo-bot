@@ -12,7 +12,7 @@
       if (!response.ok) throw new Error("status unavailable");
       const data = await response.json();
       status.textContent = data.configured
-        ? "Bybit Demo подключён · ключи сохранены на сервере"
+        ? "Bybit Demo подключён · ключи зашифрованы на сервере"
         : "Bybit Demo ещё не подключён";
     } catch (_) {
       status.textContent = "Не удалось проверить подключение";
