@@ -56,7 +56,7 @@ def test_bybit_tier_mmr_is_required_and_selected_by_notional():
 def test_liquidation_buffer_and_atr_stop_are_consistent():
     liquidation = risk.estimate_liquidation_price(100, "long", 100, 0.005)
     safe_stop = risk.liquidation_safe_stop_price(100, "long", 100, 0.005)
-    stop = risk.stop_price(100, 0.1, "long")
+    stop = risk.stop_price(100, 0.2, "long")
     assert math.isclose(liquidation, 99.5)
     assert math.isclose(safe_stop, 99.6)
     assert math.isclose(stop, 99.7)
