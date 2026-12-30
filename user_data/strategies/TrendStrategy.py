@@ -61,6 +61,8 @@ class TrendStrategy(IStrategy):
         self._leverage_tiers = {}
         self._funding_reserves = {}
         self._last_funding_refresh = None
+        self._verified_trade_ids = set()
+        self._leverage_verification_failed = set()
 
     def bot_start(self, **kwargs):
         """Load exchange risk tiers once; no Demo entry without authoritative tier data."""
@@ -84,9 +86,19 @@ class TrendStrategy(IStrategy):
                     f"No Bybit maintenance-margin tiers for {pair}; entries disabled."
                 )
             self._funding_reserves[pair] = risk.FUNDING_RESERVE_PER_8H
+        for trade in Trade.get_trades_proxy(is_open=True):
+            if self._verify_exchange_leverage(
+                trade.pair, "short" if trade.is_short else "long"
+            ):
+                self._verified_trade_ids.add(trade.id)
+            else:
+                self._leverage_verification_failed.add(trade.id)
 
     def bot_loop_start(self, current_time, **kwargs):
         """Refresh funding estimates at most once per minute, not on every trade callback."""
+        runmode = getattr(self.config.get("runmode"), "value", "")
+        if runmode not in ("live", "dry_run"):
+            return
         if (
             self._last_funding_refresh is not None
             and current_time - self._last_funding_refresh < timedelta(minutes=1)
@@ -188,12 +200,56 @@ class TrendStrategy(IStrategy):
         value = self._funding_reserves.get(pair, risk.FUNDING_RESERVE_PER_8H)
         return value if risk.finite(value) and value >= 0 else risk.FUNDING_RESERVE_PER_8H
 
+    def _verify_exchange_leverage(self, pair, side):
+        """Read the actual open Bybit position and require the exchange-reported 100x."""
+        try:
+            exchange = getattr(self.dp, "_exchange", None)
+            fetch_positions = getattr(exchange, "fetch_positions", None)
+            if not callable(fetch_positions):
+                return False
+            positions = fetch_positions([pair]) or []
+            for position in positions:
+                if position.get("symbol") != pair or position.get("side") != side:
+                    continue
+                contracts = position.get("contracts")
+                leverage = position.get("leverage")
+                if (
+                    risk.finite(contracts) and abs(float(contracts)) > 0
+                    and risk.finite(leverage)
+                    and abs(float(leverage) - risk.MAX_LEVERAGE) <= 1e-9
+                ):
+                    return True
+            return False
+        except Exception:
+            logger.exception("Could not verify exchange-reported leverage for %s", pair)
+            return False
+
+    def order_filled(self, pair, trade, order, current_time, **kwargs):
+        """Verify the exchange position leverage immediately after an entry fill."""
+        runmode = getattr(self.config.get("runmode"), "value", "")
+        if runmode in ("backtest", "hyperopt") or not getattr(trade, "is_open", False):
+            return
+        if self._verify_exchange_leverage(
+            pair, "short" if trade.is_short else "long"
+        ):
+            self._verified_trade_ids.add(trade.id)
+            self._leverage_verification_failed.discard(trade.id)
+        else:
+            self._leverage_verification_failed.add(trade.id)
+            logger.error(
+                "EXCHANGE LEVERAGE NOT VERIFIED for %s trade=%s; emergency exit requested",
+                pair, trade.id,
+            )
+
     def _daily_pnl(self, current_time):
         day = current_time.astimezone(timezone.utc).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
         closed = Trade.get_trades_proxy(is_open=False, close_date=day)
         day_pnl = sum(float(t.close_profit_abs or 0.0) for t in closed)
+        runmode = getattr(self.config.get("runmode"), "value", "")
+        if runmode in ("backtest", "hyperopt"):
+            return day_pnl if risk.finite(day_pnl) else None
         for trade in Trade.get_trades_proxy(is_open=True):
             ticker = self.dp.ticker(trade.pair)
             current_rate = ticker.get("last") if ticker else None
@@ -360,8 +416,15 @@ class TrendStrategy(IStrategy):
     ):
         try:
             if trade.leverage != risk.MAX_LEVERAGE:
-                logger.error("%s has unexpected leverage; requesting emergency exit", pair)
+                logger.error("%s has unexpected local leverage; requesting emergency exit", pair)
                 return "leverage_mismatch_emergency_exit"
+            if trade.id not in self._verified_trade_ids:
+                if trade.id in self._leverage_verification_failed or not self._verify_exchange_leverage(
+                    pair, "short" if trade.is_short else "long"
+                ):
+                    self._leverage_verification_failed.add(trade.id)
+                    return "exchange_leverage_unverified_emergency_exit"
+                self._verified_trade_ids.add(trade.id)
             elapsed_hours = max(
                 0.0, (current_time - trade.open_date_utc).total_seconds() / 3600.0
             )
