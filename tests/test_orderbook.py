@@ -29,7 +29,9 @@ def book(long_bias=True, bid_size=10, ask_size=3, ask_wall=False):
             [100.9, 8], [101.0, 8],
         ]
     if ask_wall:
-        asks[0][1] = 30
+        # Put the persistent wall one level away from the best ask so the
+        # microprice itself remains bullish; the veto is tested independently.
+        asks[1][1] = 30
     return {"bids": bids, "asks": asks}
 
 
