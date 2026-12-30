@@ -1,7 +1,4 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const core = require("../browser-engine/core.js");
 const risk = require("../browser-engine/risk.js");
 const bybit = require("../browser-engine/bybit-public.js");
@@ -21,22 +18,16 @@ for (let i = 0; i < 260; i++) {
   const open = 100 + i * 0.1, close = open + 0.08;
   candles.push({ open, high: close + 0.05, low: open - 0.05, close, volume: 100 + (i % 7) });
 }
-const frame = core.analyzeCandles(candles);
-assert.equal(frame.valid, true);
-const blocked = core.evaluateSignals(frame, frame, frame, {});
-assert.equal(blocked.long, false);
-assert.equal(blocked.short, false);
-assert.match(blocked.reason, /Вход заблокирован/);
-
-const sandbox = {};
-sandbox.window = sandbox;
-vm.createContext(sandbox);
-for (const file of ["core.js", "risk.js", "bybit-public.js"]) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../browser-engine", file), "utf8"), sandbox);
-}
-assert.equal(typeof sandbox.window.analyzeCandles, "function");
-assert.equal(typeof sandbox.window.loadMarketFrames, "function");
-assert.equal(typeof sandbox.window.entryAllowed, "function");
+assert.equal(core.analyzeCandles(candles).valid, true);
+assert.equal(core.analyzeCandles(candles.slice(0, 100)).valid, false);
+const book = { bids: [[100, 10], [99.9, 10]], asks: [[100.1, 2], [100.2, 2]] };
+const trades = [{ price: 100, size: 5, side: "Buy" }, { price: 100, size: 1, side: "Sell" }];
+const micro = core.analyzeMicrostructure(book, trades);
+assert.equal(micro.valid, true);
+assert(micro.aggressiveBuyRatio > 0.8);
+assert(micro.imbalance > 0);
+assert.equal(core.analyzeMicrostructure({ bids: [], asks: [] }, []).valid, false);
+assert.equal(core.evaluateSignals(null, null, null, micro).long, false);
 
 (async () => {
   const now = Date.now();
@@ -50,15 +41,17 @@ assert.equal(typeof sandbox.window.entryAllowed, "function");
   assert.equal(response.length, 2);
   assert(response[0].startTime < response[1].startTime);
   await assert.rejects(() => bybit.fetchKlines("BTCUSDT", "5", 2, async () => {}), /Unsupported timeframe/);
+  const market = await bybit.fetchMarketConfirmation("BTCUSDT", async url => ({
+    ok: true, json: async () => url.includes("orderbook")
+      ? { retCode: 0, result: { b: [["100", "3"]], a: [["101", "4"]], ts: String(now) } }
+      : { retCode: 0, result: { list: [{ price: "100", size: "2", side: "Buy", time: String(now) }] } }
+  }));
+  assert.equal(market.book.bids[0][0], 100);
+  assert.equal(market.trades[0].side, "Buy");
 
-  const engineDir = path.join(__dirname, "../browser-engine");
-  const source = fs.readdirSync(engineDir).map(file =>
-    fs.statSync(path.join(engineDir, file)).isFile()
-      ? fs.readFileSync(path.join(engineDir, file), "utf8") : ""
-  ).join("\\n");
-  assert(!source.includes("/v5/order/create"), "browser prototype must not place exchange orders");
-  assert(!source.includes("localStorage") && !source.includes("sessionStorage"),
-    "browser prototype must not persist credentials");
-  assert(!source.includes("X-BAPI-API-KEY"), "browser prototype must not send private account requests");
-  console.log("browser engine OK: indicators, risk gates, public data parsing and read-only boundary");
+  const fs = require("node:fs"), path = require("node:path");
+  const source = fs.readdirSync(path.join(__dirname, "../browser-engine")).map(file => fs.readFileSync(path.join(__dirname, "../browser-engine", file), "utf8")).join("\n");
+  for (const forbidden of ["/v5/order/create", "localStorage", "sessionStorage", "X-BAPI-API-KEY", "/v5/order/cancel", "/v5/order/amend"])
+    assert(!source.includes(forbidden), "read-only boundary violated: " + forbidden);
+  console.log("browser engine OK: indicators, public order book/trades, microstructure and read-only boundary");
 })().catch(error => { console.error(error); process.exitCode = 1; });

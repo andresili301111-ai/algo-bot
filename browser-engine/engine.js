@@ -1,8 +1,51 @@
 "use strict";
-const analyzeCandles=window.analyzeCandles,evaluateSignals=window.evaluateSignals,loadMarketFrames=window.loadMarketFrames;
-const symbols=["BTCUSDT","ETHUSDT"];let running=false,timer=null;
-function render(s){document.getElementById("output").textContent=s;}
-async function scan(){const lines=[];for(const symbol of symbols){try{const frames=await loadMarketFrames(symbol),a=analyzeCandles(frames.m15),b=analyzeCandles(frames.h1),c=analyzeCandles(frames.h4),signal=evaluateSignals(a,b,c,{tradeFlowAvailable:false,orderBookConfirmed:false});lines.push(symbol+"\n15m: "+(a.valid?"данные OK":a.reason)+"\n1h: "+(b.valid?"данные OK":b.reason)+"\n4h: "+(c.valid?"данные OK":c.reason)+"\nРезультат: "+signal.reason+"\nЦена: "+(a.valid?a.close:"н/д"));}catch(e){lines.push(symbol+"\nОшибка данных: "+e.message);}}render("БРАУЗЕРНЫЙ ДВИЖОК · READ ONLY\n\n"+lines.join("\n\n")+"\n\nОрдера и подключение аккаунта отключены. Старый Freqtrade не затронут.");}
-function stop(){running=false;if(timer!==null)clearInterval(timer);timer=null;document.getElementById("run").textContent="Запустить мониторинг";}
-function start(){if(running)return;running=true;document.getElementById("run").textContent="Остановить мониторинг";scan();timer=setInterval(()=>{if(document.visibilityState==="visible")scan();},60000);}
-document.getElementById("scan").addEventListener("click",scan);document.getElementById("run").addEventListener("click",()=>running?stop():start());document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&running)scan();});scan();
+const symbols = ["BTCUSDT", "ETHUSDT"];
+let running = false, timer = null, scanning = false;
+const output = document.getElementById("output"), runButton = document.getElementById("run");
+function render(value) { output.textContent = value; }
+function format(value, digits = 3) { return Number.isFinite(value) ? value.toFixed(digits) : "н/д"; }
+async function scan() {
+  if (scanning) return;
+  scanning = true;
+  render("Получение публичных рыночных данных…");
+  const reports = [];
+  try {
+    for (const symbol of symbols) {
+      try {
+        const [frames, confirmation] = await Promise.all([window.loadMarketFrames(symbol), window.fetchMarketConfirmation(symbol)]);
+        const m15 = window.analyzeCandles(frames.m15), h1 = window.analyzeCandles(frames.h1), h4 = window.analyzeCandles(frames.h4);
+        const micro = window.analyzeMicrostructure(confirmation.book, confirmation.trades);
+        const signal = window.evaluateSignals(m15, h1, h4, micro);
+        reports.push([
+          symbol + " · " + (m15.valid ? "данные получены" : "ошибка данных"),
+          "Цена: " + (m15.valid ? m15.close : "н/д"),
+          "15m: RSI " + format(m15.rsi, 1) + " · ADX " + format(m15.adx, 1) + " · ATR " + format(m15.atrPct * 100, 3) + "%",
+          "1h: EMA20/50/200 " + [h1.ema20, h1.ema50, h1.ema200].map(x => format(x, 2)).join(" / "),
+          "4h: EMA20/50/200 " + [h4.ema20, h4.ema50, h4.ema200].map(x => format(x, 2)).join(" / "),
+          "Стакан: " + (micro.valid ? "спред " + format(micro.spreadPct * 100, 3) + "% · дисбаланс " + format(micro.imbalance, 3) : micro.reason),
+          "Поток сделок: " + (micro.valid ? "buy " + format(micro.aggressiveBuyRatio * 100, 1) + "% · " + micro.tradeCount + " сделок" : "н/д"),
+          "Сигнал: " + (signal.long ? "LONG-кандидат" : signal.short ? "SHORT-кандидат" : "нет") + " — " + signal.reason
+        ].join("\n"));
+      } catch (error) { reports.push(symbol + "\nОшибка получения данных: " + error.message); }
+    }
+    render("БРАУЗЕРНЫЙ ДВИЖОК · PUBLIC DATA ONLY\nПоследнее обновление: " + new Date().toLocaleString() + "\n\n" + reports.join("\n\n") +
+      "\n\nЗащита: приватный API и ордера отсутствуют. Кандидат сигнала не является разрешением на сделку. Safari может приостановить вкладку в фоне.");
+  } finally { scanning = false; }
+}
+function stop() {
+  running = false;
+  if (timer !== null) clearInterval(timer);
+  timer = null;
+  runButton.textContent = "Запустить мониторинг";
+}
+function start() {
+  if (running) return;
+  running = true;
+  runButton.textContent = "Остановить мониторинг";
+  scan();
+  timer = setInterval(() => { if (document.visibilityState === "visible") scan(); }, 60000);
+}
+document.getElementById("scan").addEventListener("click", scan);
+runButton.addEventListener("click", () => running ? stop() : start());
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && running) scan(); });
+scan();

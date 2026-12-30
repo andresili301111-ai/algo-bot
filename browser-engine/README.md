@@ -1,23 +1,19 @@
-# Browser Engine (Safari prototype)
+# Browser Engine (Safari)
 
-Independent browser-side, read-only prototype. It does not import, replace, or modify Freqtrade.
+Отдельный браузерный анализатор публичного рынка. Не импортирует и не заменяет Freqtrade.
 
-## Current scope
-- Reads public Bybit linear candles for BTCUSDT and ETHUSDT.
-- Calculates EMA20/50/200, RSI, ATR, ADX, ROC, volume ratio and breakout levels.
-- Evaluates existing 15m + 1h + 4h trend filters.
-- Includes separate browser-side risk calculations.
-- No exchange account credentials, private API calls, order creation, amendment, or cancellation.
-- No simulated fills or fake orders.
+## Реализовано
+- Bybit public linear candles: BTCUSDT и ETHUSDT, закрытые свечи 15m/1h/4h.
+- EMA20/50/200, RSI, ATR, ADX, ROC, относительный объём и уровни пробоя.
+- Публичный стакан (top 50) и последние сделки (до 100) через market endpoints.
+- Расчёт спреда, глубины top-10, дисбаланса стакана и доли агрессивных покупок.
+- Сигнальный фильтр объединяет тренд, импульс, пробой, волатильность, стакан и поток сделок.
+- Проверки входных данных, обработка ошибок и защита от параллельных сканирований.
 
-## Safety boundary
-Trade-flow and order-book confirmations are not wired; entry signals fail closed. This prototype is not a trading engine yet.
+## Ограничения
+- Только публичные данные. Нет API-ключей, private endpoints, аккаунта, баланса или ордеров.
+- Сигнал — только аналитический кандидат. Расчёт размера позиции и проверка реального капитала не выполняются.
+- Нет симуляции исполнения, paper fills или фиктивных сделок.
+- Safari/iOS может приостановить страницу в фоне; это не 24/7 движок и не серверный торговый сервис.
 
-## Safari limitations
-The page must remain open and foregrounded; iOS may suspend it anyway. It is not a 24/7 service.
-
-## Open
-When served by existing Nginx, open /browser-engine/. Public candles come from Bybit public market data.
-
-## Not ready for trading
-Do not remove the old Freqtrade engine. Keep this browser prototype read-only until account eligibility and a safe execution architecture are established.
+Открыть: `/browser-engine/` после деплоя контейнера с этим каталогом. Старый Freqtrade остаётся отдельным движком.

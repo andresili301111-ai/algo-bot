@@ -1,9 +1,107 @@
 "use strict";
-function ema(v,p){const o=Array(v.length).fill(NaN);if(v.length<p)return o;let s=v.slice(0,p).reduce((a,b)=>a+b,0)/p;o[p-1]=s;const k=2/(p+1);for(let i=p;i<v.length;i++)o[i]=v[i]*k+o[i-1]*(1-k);return o;}
-function rsi(v,p=14){const o=Array(v.length).fill(NaN);if(v.length<=p)return o;let g=0,l=0;for(let i=1;i<=p;i++){const d=v[i]-v[i-1];g+=Math.max(d,0);l+=Math.max(-d,0);}g/=p;l/=p;o[p]=l===0?100:100-100/(1+g/l);for(let i=p+1;i<v.length;i++){const d=v[i]-v[i-1];g=(g*(p-1)+Math.max(d,0))/p;l=(l*(p-1)+Math.max(-d,0))/p;o[i]=l===0?100:100-100/(1+g/l);}return o;}
-function atr(c,p=14){const tr=c.map((x,i)=>i===0?x.high-x.low:Math.max(x.high-x.low,Math.abs(x.high-c[i-1].close),Math.abs(x.low-c[i-1].close)));const o=Array(c.length).fill(NaN);if(c.length<p)return o;let a=tr.slice(0,p).reduce((x,y)=>x+y,0)/p;o[p-1]=a;for(let i=p;i<tr.length;i++){a=(a*(p-1)+tr[i])/p;o[i]=a;}return o;}
-function adx(c,p=14){const n=c.length,tr=Array(n).fill(0),up=Array(n).fill(0),dn=Array(n).fill(0);for(let i=1;i<n;i++){const u=c[i].high-c[i-1].high,d=c[i-1].low-c[i].low;up[i]=u>d&&u>0?u:0;dn[i]=d>u&&d>0?d:0;tr[i]=Math.max(c[i].high-c[i].low,Math.abs(c[i].high-c[i-1].close),Math.abs(c[i].low-c[i-1].close));}const dx=Array(n).fill(NaN);if(n<=2*p)return dx;let ts=0,us=0,ds=0;for(let i=1;i<=p;i++){ts+=tr[i];us+=up[i];ds+=dn[i];}for(let i=p;i<n;i++){if(i>p){ts=ts-ts/p+tr[i];us=us-us/p+up[i];ds=ds-ds/p+dn[i];}const a=ts?100*us/ts:0,b=ts?100*ds/ts:0;dx[i]=a+b?100*Math.abs(a-b)/(a+b):0;}const o=Array(n).fill(NaN),first=2*p-1;let v=dx.slice(p,first+1).reduce((a,b)=>a+b,0)/p;o[first]=v;for(let i=first+1;i<n;i++){v=(v*(p-1)+dx[i])/p;o[i]=v;}return o;}
-function analyzeCandles(c){if(!Array.isArray(c)||c.length<220)return{valid:false,reason:"Недостаточно истории свечей (нужно минимум 220)."};const cl=c.map(x=>x.close),e20=ema(cl,20),e50=ema(cl,50),e200=ema(cl,200),rr=rsi(cl),aa=atr(c),dd=adx(c),i=c.length-1,x=c[i],prior=c.slice(i-20,i),hi=Math.max(...prior.map(y=>y.high)),lo=Math.min(...prior.map(y=>y.low)),range=x.high-x.low,vm=c.slice(i-19,i+1).reduce((s,y)=>s+y.volume,0)/20,ap=aa[i]/x.close;const valid=[e20[i],e50[i],e200[i],rr[i],aa[i],dd[i],ap,vm].every(Number.isFinite)&&vm>0&&range>0;return{valid,reason:valid?"OK":"Некорректные индикаторы.",close:x.close,volume:x.volume,ema20:e20[i],ema50:e50[i],ema200:e200[i],rsi:rr[i],atr:aa[i],adx:dd[i],atrPct:ap,roc3:x.close/cl[i-3]-1,volumeRatio:x.volume/vm,priorHigh:hi,priorLow:lo,closeLocation:range?(x.close-x.low)/range:NaN,bodyRatio:range?Math.abs(x.close-x.open)/range:NaN};}
-function evaluateSignals(a,b,c,confirm={}){const f=[a,b,c];if(f.some(x=>!x||!x.valid))return{long:false,short:false,reason:"Нет корректных данных по всем таймфреймам."};const x=a,valid=x.adx>=22&&x.volume>0&&x.volumeRatio>=1.2&&x.atrPct>=.0005&&x.atrPct<=.008&&x.bodyRatio>=.3,longTrend=f.every(y=>y.ema20>y.ema50&&y.ema50>y.ema200),shortTrend=f.every(y=>y.ema20<y.ema50&&y.ema50<y.ema200),longBreak=x.close>x.priorHigh+.1*x.atr&&x.closeLocation>=.7&&x.close-x.priorHigh<=1.5*x.atr,shortBreak=x.close<x.priorLow-.1*x.atr&&x.closeLocation<=.3&&x.priorLow-x.close<=1.5*x.atr,longMom=x.roc3>.001&&x.rsi>=52&&x.rsi<=72,shortMom=x.roc3<-.001&&x.rsi>=28&&x.rsi<=48;if(!confirm.tradeFlowAvailable||!confirm.orderBookConfirmed)return{long:false,short:false,reason:"Вход заблокирован: нет подтверждения trade-flow и стакана; выставление ордеров отключено."};return{long:valid&&longTrend&&longMom&&longBreak&&confirm.aggressiveBuyRatio>=.55,short:valid&&shortTrend&&shortMom&&shortBreak&&confirm.aggressiveBuyRatio<=.45,reason:"Сигнал рассчитан; требуется независимая проверка риска."};}
-if(typeof window!=="undefined")Object.assign(window,{ema,rsi,atr,adx,analyzeCandles,evaluateSignals});
-if(typeof module!=="undefined")module.exports={ema,rsi,atr,adx,analyzeCandles,evaluateSignals};
+function ema(values, period) {
+  const out = Array(values.length).fill(NaN);
+  if (!Number.isInteger(period) || period < 1 || values.length < period) return out;
+  let value = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  out[period - 1] = value;
+  const alpha = 2 / (period + 1);
+  for (let i = period; i < values.length; i++) out[i] = value = values[i] * alpha + value * (1 - alpha);
+  return out;
+}
+function rsi(values, period = 14) {
+  const out = Array(values.length).fill(NaN);
+  if (values.length <= period) return out;
+  let gain = 0, loss = 0;
+  for (let i = 1; i <= period; i++) { const d = values[i] - values[i - 1]; gain += Math.max(d, 0); loss += Math.max(-d, 0); }
+  gain /= period; loss /= period;
+  out[period] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+  for (let i = period + 1; i < values.length; i++) {
+    const d = values[i] - values[i - 1];
+    gain = (gain * (period - 1) + Math.max(d, 0)) / period;
+    loss = (loss * (period - 1) + Math.max(-d, 0)) / period;
+    out[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+  }
+  return out;
+}
+function atr(candles, period = 14) {
+  const tr = candles.map((x, i) => i === 0 ? x.high - x.low : Math.max(x.high - x.low, Math.abs(x.high - candles[i - 1].close), Math.abs(x.low - candles[i - 1].close)));
+  const out = Array(candles.length).fill(NaN);
+  if (candles.length < period) return out;
+  let value = tr.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  out[period - 1] = value;
+  for (let i = period; i < tr.length; i++) out[i] = value = (value * (period - 1) + tr[i]) / period;
+  return out;
+}
+function adx(candles, period = 14) {
+  const n = candles.length, tr = Array(n).fill(0), plus = Array(n).fill(0), minus = Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    const up = candles[i].high - candles[i - 1].high, down = candles[i - 1].low - candles[i].low;
+    plus[i] = up > down && up > 0 ? up : 0; minus[i] = down > up && down > 0 ? down : 0;
+    tr[i] = Math.max(candles[i].high - candles[i].low, Math.abs(candles[i].high - candles[i - 1].close), Math.abs(candles[i].low - candles[i - 1].close));
+  }
+  const dx = Array(n).fill(NaN), out = Array(n).fill(NaN);
+  if (n <= 2 * period) return out;
+  let trSum = 0, plusSum = 0, minusSum = 0;
+  for (let i = 1; i <= period; i++) { trSum += tr[i]; plusSum += plus[i]; minusSum += minus[i]; }
+  for (let i = period; i < n; i++) {
+    if (i > period) { trSum += tr[i] - trSum / period; plusSum += plus[i] - plusSum / period; minusSum += minus[i] - minusSum / period; }
+    const p = trSum ? 100 * plusSum / trSum : 0, m = trSum ? 100 * minusSum / trSum : 0;
+    dx[i] = p + m ? 100 * Math.abs(p - m) / (p + m) : 0;
+  }
+  const first = 2 * period - 1;
+  let value = dx.slice(period, first + 1).reduce((a, b) => a + b, 0) / period;
+  out[first] = value;
+  for (let i = first + 1; i < n; i++) out[i] = value = (value * (period - 1) + dx[i]) / period;
+  return out;
+}
+function analyzeCandles(candles) {
+  if (!Array.isArray(candles) || candles.length < 220) return { valid: false, reason: "Недостаточно закрытых свечей (нужно минимум 220)." };
+  const closes = candles.map(x => x.close);
+  if (candles.some(x => ![x.open, x.high, x.low, x.close, x.volume].every(Number.isFinite) || x.close <= 0 || x.high < x.low || x.volume < 0))
+    return { valid: false, reason: "Обнаружены некорректные свечи." };
+  const e20 = ema(closes, 20), e50 = ema(closes, 50), e200 = ema(closes, 200), rs = rsi(closes), ats = atr(candles), ads = adx(candles);
+  const i = candles.length - 1, last = candles[i], prior = candles.slice(i - 20, i);
+  const priorHigh = Math.max(...prior.map(x => x.high)), priorLow = Math.min(...prior.map(x => x.low));
+  const range = last.high - last.low, averageVolume = candles.slice(i - 19, i + 1).reduce((sum, x) => sum + x.volume, 0) / 20;
+  const atrPct = ats[i] / last.close, values = [e20[i], e50[i], e200[i], rs[i], ats[i], ads[i], atrPct, averageVolume];
+  const valid = values.every(Number.isFinite) && averageVolume > 0 && range > 0 && closes[i - 3] > 0;
+  if (!valid) return { valid: false, reason: "Индикаторы не прошли проверку качества." };
+  return { valid: true, reason: "OK", close: last.close, volume: last.volume, ema20: e20[i], ema50: e50[i], ema200: e200[i], rsi: rs[i], atr: ats[i], adx: ads[i], atrPct, roc3: last.close / closes[i - 3] - 1, volumeRatio: last.volume / averageVolume, priorHigh, priorLow, closeLocation: (last.close - last.low) / range, bodyRatio: Math.abs(last.close - last.open) / range };
+}
+function analyzeMicrostructure(book, trades) {
+  if (!book || !Array.isArray(book.bids) || !Array.isArray(book.asks) || !Array.isArray(trades) || !book.bids.length || !book.asks.length || !trades.length)
+    return { valid: false, reason: "Нет данных стакана или последних сделок." };
+  const bids = book.bids.filter(x => x.length >= 2 && x[0] > 0 && x[1] > 0 && x.every(Number.isFinite)).sort((a, b) => b[0] - a[0]).slice(0, 10);
+  const asks = book.asks.filter(x => x.length >= 2 && x[0] > 0 && x[1] > 0 && x.every(Number.isFinite)).sort((a, b) => a[0] - b[0]).slice(0, 10);
+  if (!bids.length || !asks.length || bids[0][0] >= asks[0][0]) return { valid: false, reason: "Стакан некорректен или пересечён." };
+  const bid = bids[0][0], ask = asks[0][0], mid = (bid + ask) / 2, spreadPct = (ask - bid) / mid;
+  const bidDepth = bids.reduce((s, x) => s + x[0] * x[1], 0), askDepth = asks.reduce((s, x) => s + x[0] * x[1], 0);
+  const imbalance = (bidDepth - askDepth) / (bidDepth + askDepth);
+  const cleanTrades = trades.filter(t => t.price > 0 && t.size > 0 && (t.side === "Buy" || t.side === "Sell"));
+  const buy = cleanTrades.filter(t => t.side === "Buy").reduce((s, t) => s + t.price * t.size, 0);
+  const sell = cleanTrades.filter(t => t.side === "Sell").reduce((s, t) => s + t.price * t.size, 0);
+  const total = buy + sell;
+  if (!Number.isFinite(total) || total <= 0) return { valid: false, reason: "Недостаточный объём последних сделок." };
+  return { valid: true, bid, ask, spreadPct, bidDepth, askDepth, imbalance, aggressiveBuyRatio: buy / total, tradeCount: cleanTrades.length, reason: "OK" };
+}
+function evaluateSignals(m15, h1, h4, micro) {
+  const frames = [m15, h1, h4];
+  if (frames.some(x => !x || !x.valid)) return { long: false, short: false, reason: "Нет корректных данных по всем таймфреймам." };
+  if (!micro || !micro.valid) return { long: false, short: false, reason: "Вход заблокирован: микроструктура рынка не прошла проверку." };
+  if (micro.spreadPct > 0.0015) return { long: false, short: false, reason: "Вход заблокирован: спред выше лимита 0,15%." };
+  const x = m15;
+  const quality = x.adx >= 22 && x.volume > 0 && x.volumeRatio >= 1.2 && x.atrPct >= 0.0005 && x.atrPct <= 0.008 && x.bodyRatio >= 0.3;
+  const longTrend = frames.every(y => y.ema20 > y.ema50 && y.ema50 > y.ema200);
+  const shortTrend = frames.every(y => y.ema20 < y.ema50 && y.ema50 < y.ema200);
+  const longBreak = x.close > x.priorHigh + 0.1 * x.atr && x.closeLocation >= 0.7 && x.close - x.priorHigh <= 1.5 * x.atr;
+  const shortBreak = x.close < x.priorLow - 0.1 * x.atr && x.closeLocation <= 0.3 && x.priorLow - x.close <= 1.5 * x.atr;
+  const longMom = x.roc3 > 0.001 && x.rsi >= 52 && x.rsi <= 72;
+  const shortMom = x.roc3 < -0.001 && x.rsi >= 28 && x.rsi <= 48;
+  const longFlow = micro.aggressiveBuyRatio >= 0.55 && micro.imbalance >= 0.05;
+  const shortFlow = micro.aggressiveBuyRatio <= 0.45 && micro.imbalance <= -0.05;
+  const long = quality && longTrend && longMom && longBreak && longFlow;
+  const short = quality && shortTrend && shortMom && shortBreak && shortFlow;
+  return { long, short, reason: long || short ? "Кандидат сигнала найден; независимая проверка капитала/риска и исполнение не выполняются." : "Условия стратегии не совпали." };
+}
+if (typeof window !== "undefined") Object.assign(window, { ema, rsi, atr, adx, analyzeCandles, analyzeMicrostructure, evaluateSignals });
+if (typeof module !== "undefined") module.exports = { ema, rsi, atr, adx, analyzeCandles, analyzeMicrostructure, evaluateSignals };
