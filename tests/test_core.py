@@ -23,7 +23,7 @@ def test_limits_block_entry():
 
 
 def test_risk_rejects_non_finite_or_non_numeric_values():
-    for invalid in (math.nan, math.inf, -math.inf, True, "1000", None):
+    for invalid in (math.nan, math.inf, -math.inf, True, "1000", None, 10**1000):
         assert not risk.entry_allowed(invalid, 0, 0)
         assert not risk.entry_allowed(1000, invalid, 0)
         assert risk.stake(invalid, 1) == 0
