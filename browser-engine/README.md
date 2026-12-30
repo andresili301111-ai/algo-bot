@@ -1,21 +1,24 @@
 # Browser Engine (Safari prototype)
 
-Independent browser-side prototype. It does not import, replace, or modify Freqtrade.
+Independent browser-side prototype; it does not import, replace, or modify Freqtrade.
 
 ## Current scope
-- Reads public Bybit linear-market candles for BTCUSDT and ETHUSDT.
-- Calculates EMA20/50/200, RSI, ATR, ADX, ROC, volume ratio and prior 20-candle breakout levels.
-- Evaluates the existing 15m + 1h + 4h direction rules.
-- Includes a separate browser-side risk calculation module with current numeric limits.
-- Runs only while the page is open. It is not a background service; iOS may suspend Safari.
+- Reads public Bybit linear candles for BTCUSDT and ETHUSDT.
+- Calculates EMA20/50/200, RSI, ATR, ADX, ROC, volume ratio and breakout levels.
+- Evaluates existing 15m + 1h + 4h trend filters.
+- Accepts Bybit Demo API credentials for a read-only wallet-balance connection test.
+- Signs private Demo REST requests with Web Crypto HMAC-SHA256.
+- Credentials are held only in active JavaScript memory; inputs are cleared after connection attempts; pagehide disconnects the client. No local/session storage, cookies, files, or logs are used.
+- Private API base URL is hardcoded to https://api-demo.bybit.com. There is no live endpoint or live-mode switch.
 
-## Deliberate safety boundary
-This prototype is READ ONLY. It does not authenticate, place orders, cancel orders, read account balances, or simulate fills. Existing entries also require aggressive trade-flow and three fresh order-book confirmations. Those feeds are not wired into this prototype, so entry signals fail closed.
+## Safety boundary
+This prototype does NOT place, amend, or cancel orders and does not run autonomous execution. Trade-flow and order-book confirmations are not wired; entry signals fail closed. Do not paste API credentials into chat. Use a dedicated Demo key with minimum required read/trade permissions and no withdrawal or transfer permissions. Page scripts can still access in-memory credentials while the page is running.
 
-No Bybit API key or secret is accepted or stored here. A trading secret in page JavaScript or browser storage would be exposed to scripts running in that page. Order execution must not be added until a safer credential boundary is agreed and tested.
+## Safari limitations
+The page must remain open and foregrounded; iOS may suspend it anyway. Direct private API calls may fail because of CORS/preflight rules. If so, a no-server requirement prevents safely routing around that restriction. Never use a public CORS proxy for signed private requests.
 
 ## Open
-When served by the existing Nginx site, open /browser-engine/. This prototype uses Bybit public market data. Bybit documents that Demo public market data uses the mainnet public data endpoints, while private Demo requests use the Demo endpoint.
+When served by existing Nginx, open /browser-engine/. Public data uses Bybit public API; private balance checks go only to Bybit Demo REST.
 
 ## Not ready for trading
-Do not remove the old Freqtrade engine. This prototype is not authorized to trade and does not guarantee continuous execution in Safari.
+Do not remove the old Freqtrade engine. This browser prototype is not a 24/7 service and is not authorized to trade.
