@@ -1,12 +1,14 @@
 {
   "max_open_trades": 2,
   "stake_currency": "USDT",
-  "stake_amount": 200,
+  "stake_amount": "unlimited",
+  "tradable_balance_ratio": 0.99,
   "dry_run": false,
   "trading_mode": "futures",
   "margin_mode": "isolated",
+  "liquidation_buffer": 0.20,
   "cancel_open_orders_on_exit": false,
-  "unfilledtimeout": {"entry": 5, "exit": 5, "unit": "minutes"},
+  "unfilledtimeout": {"entry": 2, "exit": 2, "unit": "minutes"},
   "entry_pricing": {"price_side": "same", "use_order_book": true, "order_book_top": 1},
   "exit_pricing": {"price_side": "same", "use_order_book": true, "order_book_top": 1},
   "exchange": {
