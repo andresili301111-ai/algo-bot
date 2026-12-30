@@ -292,29 +292,34 @@ class TrendStrategy(IStrategy):
         self, pair, current_time, current_rate, proposed_stake, min_stake,
         max_stake, leverage, entry_tag, side, **kwargs
     ):
-        # Returning 0 is an explicit no-trade decision; never fall back to a default stake.
-        if not risk.finite(leverage) or abs(float(leverage) - risk.MAX_LEVERAGE) > 1e-9:
-            return 0.0
-        atr = self._latest_atr(pair)
-        if atr is None or not risk.finite(current_rate) or current_rate <= 0:
-            return 0.0
-        raw_stop_distance_pct = (atr * risk.ATR_STOP_MULTIPLIER) / float(current_rate)
-        if not risk.MIN_STOP_PRICE_DISTANCE <= raw_stop_distance_pct <= risk.MAX_STOP_PRICE_DISTANCE:
-            return 0.0
+        # Freqtrade falls back to proposed_stake if this callback raises.
+        # Therefore every failure here must return 0 explicitly.
+        try:
+            if not risk.finite(leverage) or abs(float(leverage) - risk.MAX_LEVERAGE) > 1e-9:
+                return 0.0
+            atr = self._latest_atr(pair)
+            if atr is None or not risk.finite(current_rate) or current_rate <= 0:
+                return 0.0
+            raw_stop_distance_pct = (atr * risk.ATR_STOP_MULTIPLIER) / float(current_rate)
+            if not risk.MIN_STOP_PRICE_DISTANCE <= raw_stop_distance_pct <= risk.MAX_STOP_PRICE_DISTANCE:
+                return 0.0
 
-        equity = self.wallets.get_total_stake_amount()
-        open_trades = Trade.get_trades_proxy(is_open=True)
-        allocated_margin = sum(float(t.stake_amount) for t in open_trades)
-        remaining_margin = risk.margin_budget(equity, allocated_margin)
-        available_margin = min(float(max_stake), remaining_margin)
-        return risk.stake_for_risk(
-            equity=equity,
-            stop_distance_pct=raw_stop_distance_pct,
-            leverage=float(leverage),
-            min_stake=min_stake,
-            available_margin=available_margin,
-            funding_reserve=self._funding_reserve(pair),
-        )
+            equity = self.wallets.get_total_stake_amount()
+            open_trades = Trade.get_trades_proxy(is_open=True)
+            allocated_margin = sum(float(t.stake_amount) for t in open_trades)
+            remaining_margin = risk.margin_budget(equity, allocated_margin)
+            available_margin = min(float(max_stake), remaining_margin)
+            return risk.stake_for_risk(
+                equity=equity,
+                stop_distance_pct=raw_stop_distance_pct,
+                leverage=float(leverage),
+                min_stake=min_stake,
+                available_margin=available_margin,
+                funding_reserve=self._funding_reserve(pair),
+            )
+        except Exception:
+            logger.exception("ENTRY BLOCKED %s: stake/risk calculation failed", pair)
+            return 0.0
 
     def confirm_trade_entry(
         self, pair, order_type, amount, rate, time_in_force,
