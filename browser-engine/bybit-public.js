@@ -23,9 +23,13 @@ async function fetchKlines(symbol, interval, limit = 250, fetchImpl = fetch) {
   const result = await request("/v5/market/kline", { category: "linear", symbol, interval: String(interval), limit: String(limit) }, fetchImpl);
   if (!Array.isArray(result.list)) throw new Error("Invalid candle list");
   const duration = Number(interval) * 60000;
-  return result.list.map(r => ({ startTime: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
+  const candles = result.list.map(r => ({ startTime: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
     .filter(c => [c.startTime, c.open, c.high, c.low, c.close, c.volume].every(Number.isFinite) && c.open > 0 && c.close > 0 && c.low > 0 && c.high >= Math.max(c.open, c.close, c.low) && c.low <= Math.min(c.open, c.close) && c.volume >= 0 && c.startTime + duration <= Date.now())
     .sort((a, b) => a.startTime - b.startTime);
+  if (!candles.length) throw new Error("No valid closed candles returned for " + symbol);
+  if (Date.now() - (candles[candles.length - 1].startTime + duration) > duration * 2)
+    throw new Error("Latest closed candle is stale for " + symbol + " (" + interval + "m)");
+  return candles;
 }
 async function fetchOrderBook(symbol, fetchImpl = fetch) {
   if (!/^[A-Z0-9]+$/.test(symbol)) throw new Error("Invalid symbol");
