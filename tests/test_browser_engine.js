@@ -45,8 +45,8 @@ assert.equal(typeof sandbox.window.loadMarketFrames, "function");
       json: async () => ({
         retCode: 0,
         result: { list: [
-          [String(now - 600000), "101", "103", "100", "102", "10", "1020"],
-          [String(now - 1200000), "100", "102", "99", "101", "9", "909"]
+          [String(now - 1800000), "101", "103", "100", "102", "10", "1020"],
+          [String(now - 2700000), "100", "102", "99", "101", "9", "909"]
         ] }
       })
     };
