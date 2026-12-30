@@ -17,19 +17,19 @@ async function scan() {
         const micro = window.analyzeMicrostructure(confirmation.book, confirmation.trades);
         const signal = window.evaluateSignals(m15, h1, h4, micro);
         reports.push([
-          symbol + " · " + (m15.valid ? "данные получены" : "ошибка данных"),
+          symbol + " · " + (m15.valid && h1.valid && h4.valid ? "данные получены" : "ошибка качества данных"),
           "Цена: " + (m15.valid ? m15.close : "н/д"),
           "15m: RSI " + format(m15.rsi, 1) + " · ADX " + format(m15.adx, 1) + " · ATR " + format(m15.atrPct * 100, 3) + "%",
           "1h: EMA20/50/200 " + [h1.ema20, h1.ema50, h1.ema200].map(x => format(x, 2)).join(" / "),
           "4h: EMA20/50/200 " + [h4.ema20, h4.ema50, h4.ema200].map(x => format(x, 2)).join(" / "),
           "Стакан: " + (micro.valid ? "спред " + format(micro.spreadPct * 100, 3) + "% · дисбаланс " + format(micro.imbalance, 3) : micro.reason),
           "Поток сделок: " + (micro.valid ? "buy " + format(micro.aggressiveBuyRatio * 100, 1) + "% · " + micro.tradeCount + " сделок" : "н/д"),
-          "Сигнал: " + (signal.long ? "LONG-кандидат" : signal.short ? "SHORT-кандидат" : "нет") + " — " + signal.reason
+          "Исследовательский фильтр: " + (signal.long ? "LONG-кандидат" : signal.short ? "SHORT-кандидат" : "нет") + " — " + signal.reason
         ].join("\n"));
       } catch (error) { reports.push(symbol + "\nОшибка получения данных: " + error.message); }
     }
-    render("БРАУЗЕРНЫЙ ДВИЖОК · PUBLIC DATA ONLY\nПоследнее обновление: " + new Date().toLocaleString() + "\n\n" + reports.join("\n\n") +
-      "\n\nЗащита: приватный API и ордера отсутствуют. Кандидат сигнала не является разрешением на сделку. Safari может приостановить вкладку в фоне.");
+    render("БРАУЗЕРНЫЙ АНАЛИЗАТОР · PUBLIC DATA ONLY\nПоследнее обновление: " + new Date().toLocaleString() + "\n\n" + reports.join("\n\n") +
+      "\n\nВажно: это исследовательский фильтр, не утверждённая стратегия. Нет аккаунта, баланса, приватного API или ордеров. Safari может приостановить вкладку в фоне.");
   } finally { scanning = false; }
 }
 function stop() {

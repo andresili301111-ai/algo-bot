@@ -1,7 +1,7 @@
 "use strict";
 function ema(values, period) {
   const out = Array(values.length).fill(NaN);
-  if (!Number.isInteger(period) || period < 1 || values.length < period) return out;
+  if (!Number.isInteger(period) || period < 1 || values.length < period || values.some(x => !Number.isFinite(x))) return out;
   let value = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
   out[period - 1] = value;
   const alpha = 2 / (period + 1);
@@ -10,7 +10,7 @@ function ema(values, period) {
 }
 function rsi(values, period = 14) {
   const out = Array(values.length).fill(NaN);
-  if (values.length <= period) return out;
+  if (!Number.isInteger(period) || period < 1 || values.length <= period || values.some(x => !Number.isFinite(x))) return out;
   let gain = 0, loss = 0;
   for (let i = 1; i <= period; i++) { const d = values[i] - values[i - 1]; gain += Math.max(d, 0); loss += Math.max(-d, 0); }
   gain /= period; loss /= period;
@@ -26,7 +26,7 @@ function rsi(values, period = 14) {
 function atr(candles, period = 14) {
   const tr = candles.map((x, i) => i === 0 ? x.high - x.low : Math.max(x.high - x.low, Math.abs(x.high - candles[i - 1].close), Math.abs(x.low - candles[i - 1].close)));
   const out = Array(candles.length).fill(NaN);
-  if (candles.length < period) return out;
+  if (!Number.isInteger(period) || period < 1 || candles.length < period) return out;
   let value = tr.slice(0, period).reduce((a, b) => a + b, 0) / period;
   out[period - 1] = value;
   for (let i = period; i < tr.length; i++) out[i] = value = (value * (period - 1) + tr[i]) / period;
@@ -40,7 +40,7 @@ function adx(candles, period = 14) {
     tr[i] = Math.max(candles[i].high - candles[i].low, Math.abs(candles[i].high - candles[i - 1].close), Math.abs(candles[i].low - candles[i - 1].close));
   }
   const dx = Array(n).fill(NaN), out = Array(n).fill(NaN);
-  if (n <= 2 * period) return out;
+  if (!Number.isInteger(period) || period < 1 || n <= 2 * period) return out;
   let trSum = 0, plusSum = 0, minusSum = 0;
   for (let i = 1; i <= period; i++) { trSum += tr[i]; plusSum += plus[i]; minusSum += minus[i]; }
   for (let i = period; i < n; i++) {
@@ -56,9 +56,13 @@ function adx(candles, period = 14) {
 }
 function analyzeCandles(candles) {
   if (!Array.isArray(candles) || candles.length < 220) return { valid: false, reason: "Недостаточно закрытых свечей (нужно минимум 220)." };
+  for (let i = 0; i < candles.length; i++) {
+    const x = candles[i];
+    if (!x || ![x.startTime, x.open, x.high, x.low, x.close, x.volume].every(Number.isFinite) || x.open <= 0 || x.close <= 0 || x.low <= 0 || x.high < Math.max(x.open, x.close, x.low) || x.low > Math.min(x.open, x.close) || x.volume < 0)
+      return { valid: false, reason: "Обнаружены некорректные свечи." };
+    if (i && x.startTime <= candles[i - 1].startTime) return { valid: false, reason: "Свечи не отсортированы или содержат дубликаты." };
+  }
   const closes = candles.map(x => x.close);
-  if (candles.some(x => ![x.open, x.high, x.low, x.close, x.volume].every(Number.isFinite) || x.close <= 0 || x.high < x.low || x.volume < 0))
-    return { valid: false, reason: "Обнаружены некорректные свечи." };
   const e20 = ema(closes, 20), e50 = ema(closes, 50), e200 = ema(closes, 200), rs = rsi(closes), ats = atr(candles), ads = adx(candles);
   const i = candles.length - 1, last = candles[i], prior = candles.slice(i - 20, i);
   const priorHigh = Math.max(...prior.map(x => x.high)), priorLow = Math.min(...prior.map(x => x.low));
@@ -68,16 +72,21 @@ function analyzeCandles(candles) {
   if (!valid) return { valid: false, reason: "Индикаторы не прошли проверку качества." };
   return { valid: true, reason: "OK", close: last.close, volume: last.volume, ema20: e20[i], ema50: e50[i], ema200: e200[i], rsi: rs[i], atr: ats[i], adx: ads[i], atrPct, roc3: last.close / closes[i - 3] - 1, volumeRatio: last.volume / averageVolume, priorHigh, priorLow, closeLocation: (last.close - last.low) / range, bodyRatio: Math.abs(last.close - last.open) / range };
 }
-function analyzeMicrostructure(book, trades) {
-  if (!book || !Array.isArray(book.bids) || !Array.isArray(book.asks) || !Array.isArray(trades) || !book.bids.length || !book.asks.length || !trades.length)
+function analyzeMicrostructure(book, trades, now = Date.now()) {
+  if (!book || !Array.isArray(book.bids) || !Array.isArray(book.asks) || !Array.isArray(trades) || !book.bids.length || !book.asks.length)
     return { valid: false, reason: "Нет данных стакана или последних сделок." };
-  const bids = book.bids.filter(x => x.length >= 2 && x[0] > 0 && x[1] > 0 && x.every(Number.isFinite)).sort((a, b) => b[0] - a[0]).slice(0, 10);
-  const asks = book.asks.filter(x => x.length >= 2 && x[0] > 0 && x[1] > 0 && x.every(Number.isFinite)).sort((a, b) => a[0] - b[0]).slice(0, 10);
+  if (!Number.isFinite(book.timestamp) || book.timestamp <= 0 || now - book.timestamp > 15000 || book.timestamp - now > 5000)
+    return { valid: false, reason: "Стакан устарел или имеет неверную временную метку." };
+  const bids = book.bids.filter(x => Array.isArray(x) && x.length >= 2 && x[0] > 0 && x[1] > 0 && x.every(Number.isFinite)).sort((a, b) => b[0] - a[0]).slice(0, 10);
+  const asks = book.asks.filter(x => Array.isArray(x) && x.length >= 2 && x[0] > 0 && x[1] > 0 && x.every(Number.isFinite)).sort((a, b) => a[0] - b[0]).slice(0, 10);
   if (!bids.length || !asks.length || bids[0][0] >= asks[0][0]) return { valid: false, reason: "Стакан некорректен или пересечён." };
+  const cleanTrades = trades.filter(t => t && Number.isFinite(t.price) && Number.isFinite(t.size) && Number.isFinite(t.timestamp) && t.price > 0 && t.size > 0 && t.timestamp > 0 && t.timestamp <= now + 5000 && now - t.timestamp <= 60000 && (t.side === "Buy" || t.side === "Sell"));
+  if (!cleanTrades.length) return { valid: false, reason: "Нет свежих публичных сделок за последнюю минуту." };
   const bid = bids[0][0], ask = asks[0][0], mid = (bid + ask) / 2, spreadPct = (ask - bid) / mid;
   const bidDepth = bids.reduce((s, x) => s + x[0] * x[1], 0), askDepth = asks.reduce((s, x) => s + x[0] * x[1], 0);
-  const imbalance = (bidDepth - askDepth) / (bidDepth + askDepth);
-  const cleanTrades = trades.filter(t => t.price > 0 && t.size > 0 && (t.side === "Buy" || t.side === "Sell"));
+  const depthTotal = bidDepth + askDepth;
+  if (!Number.isFinite(depthTotal) || depthTotal <= 0) return { valid: false, reason: "Недостаточная глубина стакана." };
+  const imbalance = (bidDepth - askDepth) / depthTotal;
   const buy = cleanTrades.filter(t => t.side === "Buy").reduce((s, t) => s + t.price * t.size, 0);
   const sell = cleanTrades.filter(t => t.side === "Sell").reduce((s, t) => s + t.price * t.size, 0);
   const total = buy + sell;
@@ -87,8 +96,8 @@ function analyzeMicrostructure(book, trades) {
 function evaluateSignals(m15, h1, h4, micro) {
   const frames = [m15, h1, h4];
   if (frames.some(x => !x || !x.valid)) return { long: false, short: false, reason: "Нет корректных данных по всем таймфреймам." };
-  if (!micro || !micro.valid) return { long: false, short: false, reason: "Вход заблокирован: микроструктура рынка не прошла проверку." };
-  if (micro.spreadPct > 0.0015) return { long: false, short: false, reason: "Вход заблокирован: спред выше лимита 0,15%." };
+  if (!micro || !micro.valid) return { long: false, short: false, reason: "Анализ заблокирован: микроструктура рынка не прошла проверку." };
+  if (micro.spreadPct > 0.0015) return { long: false, short: false, reason: "Анализ заблокирован: спред выше исследовательского порога 0,15%." };
   const x = m15;
   const quality = x.adx >= 22 && x.volume > 0 && x.volumeRatio >= 1.2 && x.atrPct >= 0.0005 && x.atrPct <= 0.008 && x.bodyRatio >= 0.3;
   const longTrend = frames.every(y => y.ema20 > y.ema50 && y.ema50 > y.ema200);
@@ -101,7 +110,7 @@ function evaluateSignals(m15, h1, h4, micro) {
   const shortFlow = micro.aggressiveBuyRatio <= 0.45 && micro.imbalance <= -0.05;
   const long = quality && longTrend && longMom && longBreak && longFlow;
   const short = quality && shortTrend && shortMom && shortBreak && shortFlow;
-  return { long, short, reason: long || short ? "Кандидат сигнала найден; независимая проверка капитала/риска и исполнение не выполняются." : "Условия стратегии не совпали." };
+  return { long, short, reason: long || short ? "Исследовательский кандидат сигнала; стратегия не утверждена и торговое исполнение отсутствует." : "Условия исследовательского фильтра не совпали." };
 }
 if (typeof window !== "undefined") Object.assign(window, { ema, rsi, atr, adx, analyzeCandles, analyzeMicrostructure, evaluateSignals });
 if (typeof module !== "undefined") module.exports = { ema, rsi, atr, adx, analyzeCandles, analyzeMicrostructure, evaluateSignals };
