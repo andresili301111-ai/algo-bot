@@ -34,7 +34,7 @@ class TrendStrategy(IStrategy):
 
     order_types = {
         "entry": "limit",
-        "exit": "limit",
+        "exit": "market",
         "stoploss": "market",
         "emergency_exit": "market",
         "force_exit": "market",
@@ -321,9 +321,12 @@ class TrendStrategy(IStrategy):
             allocated_margin = sum(float(t.stake_amount) for t in open_trades)
             remaining_margin = risk.margin_budget(equity, allocated_margin)
             available_margin = min(float(max_stake), remaining_margin)
+            # Size against the widest exchange-side stop. The ATR stop can tighten
+            # later, but risk sizing must not depend on that callback being applied
+            # before the initial on-exchange stop is installed.
             return risk.stake_for_risk(
                 equity=equity,
-                stop_distance_pct=raw_stop_distance_pct,
+                stop_distance_pct=risk.MAX_STOP_PRICE_DISTANCE,
                 leverage=float(leverage),
                 min_stake=min_stake,
                 available_margin=available_margin,
@@ -445,12 +448,13 @@ class TrendStrategy(IStrategy):
                 return "leverage_mismatch_emergency_exit"
             runmode = getattr(self.config.get("runmode"), "value", "")
             if runmode not in ("backtest", "hyperopt") and trade.id not in self._verified_trade_ids:
-                if trade.id in self._leverage_verification_failed or not self._verify_exchange_leverage(
+                if not self._verify_exchange_leverage(
                     pair, "short" if trade.is_short else "long"
                 ):
                     self._leverage_verification_failed.add(trade.id)
                     return "exchange_leverage_unverified_emergency_exit"
                 self._verified_trade_ids.add(trade.id)
+                self._leverage_verification_failed.discard(trade.id)
             elapsed_hours = max(
                 0.0, (current_time - trade.open_date_utc).total_seconds() / 3600.0
             )
