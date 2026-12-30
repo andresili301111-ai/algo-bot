@@ -445,10 +445,26 @@ class TrendStrategy(IStrategy):
                 return None
             equity = self.wallets.get_total_stake_amount()
             target = equity * risk.TARGET_NET_PROFIT_EQUITY
-            if estimated["net_pnl"] >= target:
+            target_price = risk.net_profit_target_price(
+                entry_price=float(trade.open_rate),
+                side="short" if trade.is_short else "long",
+                stake=float(trade.stake_amount),
+                leverage=float(trade.leverage),
+                target_net_pnl=target,
+                funding_reserve=self._funding_reserve(pair) * funding_periods,
+            )
+            price_target_reached = (
+                target_price is not None
+                and (
+                    (trade.is_short and float(current_rate) <= target_price)
+                    or (not trade.is_short and float(current_rate) >= target_price)
+                )
+            )
+            if price_target_reached and estimated["net_pnl"] >= target:
                 logger.info(
-                    "EXIT ESTIMATE %s: gross=%.6f, costs=%.6f, net=%.6f, target=%.6f",
-                    pair, estimated["gross_pnl"], estimated["total_costs"],
+                    "EXIT ESTIMATE %s: target_price=%.8f gross=%.6f, costs=%.6f, "
+                    "net=%.6f, target=%.6f",
+                    pair, target_price, estimated["gross_pnl"], estimated["total_costs"],
                     estimated["net_pnl"], target,
                 )
                 return "net_take_profit_after_costs"
