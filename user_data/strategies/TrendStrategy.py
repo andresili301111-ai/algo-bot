@@ -215,10 +215,16 @@ class TrendStrategy(IStrategy):
                 leverage = position.get("leverage")
                 if leverage is None:
                     leverage = (position.get("info") or {}).get("leverage")
+                # CCXT normalizes these to numbers, but Bybit's raw payload uses strings.
+                try:
+                    contracts = float(contracts)
+                    leverage = float(leverage)
+                except (TypeError, ValueError):
+                    continue
                 if (
-                    risk.finite(contracts) and abs(float(contracts)) > 0
+                    risk.finite(contracts) and abs(contracts) > 0
                     and risk.finite(leverage)
-                    and abs(float(leverage) - risk.MAX_LEVERAGE) <= 1e-9
+                    and abs(leverage - risk.MAX_LEVERAGE) <= 1e-9
                 ):
                     return True
             return False
