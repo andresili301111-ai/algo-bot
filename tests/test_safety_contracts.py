@@ -1,3 +1,4 @@
+import ast
 import json
 import sys
 from pathlib import Path
@@ -34,3 +35,8 @@ def test_demo_config_never_uses_live_or_cross_margin():
     assert config["dry_run"] is False
     assert config["exchange"]["demo_trading"] is True
     assert config["margin_mode"] == "isolated"
+
+
+def test_strategy_source_is_valid_python():
+    source = (ROOT / "strategies" / "TrendStrategy.py").read_text()
+    ast.parse(source)
