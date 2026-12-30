@@ -5,6 +5,8 @@ const vm = require("node:vm");
 const core = require("../browser-engine/core.js");
 const risk = require("../browser-engine/risk.js");
 const bybit = require("../browser-engine/bybit-public.js");
+const privateApi = require("../browser-engine/bybit-private.js");
+const { webcrypto } = require("node:crypto");
 
 assert.deepEqual(core.ema([1, 2, 3, 4], 2).slice(1), [1.5, 2.5, 3.5]);
 assert.equal(risk.entryAllowed(100, -1.99, 0), true);
@@ -34,8 +36,10 @@ sandbox.window = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../browser-engine/core.js"), "utf8"), sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../browser-engine/bybit-public.js"), "utf8"), sandbox);
+vm.runInContext(fs.readFileSync(path.join(__dirname, "../browser-engine/bybit-private.js"), "utf8"), sandbox);
 assert.equal(typeof sandbox.window.analyzeCandles, "function");
 assert.equal(typeof sandbox.window.loadMarketFrames, "function");
+assert.equal(typeof sandbox.window.createBybitDemoClient, "function");
 
 (async () => {
   const now = Date.now();
@@ -55,6 +59,23 @@ assert.equal(typeof sandbox.window.loadMarketFrames, "function");
   assert.equal(response.length, 2);
   assert(response[0].startTime < response[1].startTime);
   await assert.rejects(() => bybit.fetchKlines("BTCUSDT", "5", 2, async () => {}), /Unsupported timeframe/);
+
+  let privateRequest;
+  const client = privateApi.createDemoClient("demo-key", "demo-secret", {
+    cryptoImpl: webcrypto,
+    fetchImpl: async (url, options) => {
+      privateRequest = { url, options };
+      return { ok: true, json: async () => ({ retCode: 0, result: { list: [{ totalEquity: "100", totalAvailableBalance: "90" }] } }) };
+    }
+  });
+  const wallet = await client.checkConnection();
+  assert.equal(wallet.totalEquity, "100");
+  assert.match(privateRequest.url, /^https:\/\/api-demo\\.bybit\\.com\/v5\/account\/wallet-balance/);
+  assert.equal(privateRequest.options.headers["X-BAPI-API-KEY"], "demo-key");
+  assert(privateRequest.options.headers["X-BAPI-SIGN"]);
+  assert(!JSON.stringify(privateRequest.options.headers).includes("demo-secret"));
+  client.disconnect();
+  await assert.rejects(() => client.checkConnection(), /сессия отключена/);
 
   const engineDir = path.join(__dirname, "../browser-engine");
   const source = fs.readdirSync(engineDir).map(file =>
