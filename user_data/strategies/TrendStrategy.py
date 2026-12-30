@@ -213,6 +213,8 @@ class TrendStrategy(IStrategy):
                     continue
                 contracts = position.get("contracts")
                 leverage = position.get("leverage")
+                if leverage is None:
+                    leverage = (position.get("info") or {}).get("leverage")
                 if (
                     risk.finite(contracts) and abs(float(contracts)) > 0
                     and risk.finite(leverage)
@@ -418,7 +420,8 @@ class TrendStrategy(IStrategy):
             if trade.leverage != risk.MAX_LEVERAGE:
                 logger.error("%s has unexpected local leverage; requesting emergency exit", pair)
                 return "leverage_mismatch_emergency_exit"
-            if trade.id not in self._verified_trade_ids:
+            runmode = getattr(self.config.get("runmode"), "value", "")
+            if runmode not in ("backtest", "hyperopt") and trade.id not in self._verified_trade_ids:
                 if trade.id in self._leverage_verification_failed or not self._verify_exchange_leverage(
                     pair, "short" if trade.is_short else "long"
                 ):
