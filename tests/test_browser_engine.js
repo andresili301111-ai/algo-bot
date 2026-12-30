@@ -12,7 +12,8 @@ assert.equal(risk.entryAllowed(100, -2, 0), false);
 assert.equal(risk.entryAllowed(100, 0, 2), false);
 assert.equal(risk.marginBudget(100, 20), 30);
 assert.equal(risk.marginBudget(NaN, 0), 0);
-assert(risk.stakeForRisk(100, 50, 0.003) > 0);
+assert(risk.stakeForRisk(100, 50, 0.001) > 0);
+assert.equal(risk.stakeForRisk(100, 50, 0.004), 0);
 assert.equal(risk.stakeForRisk(Infinity, 50, 0.003), 0);
 
 const candles = [];
