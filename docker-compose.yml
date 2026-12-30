@@ -26,7 +26,8 @@ services:
     volumes:
       - "./credentials-service:/credentials-service:ro"
       - "./user_data:/freqtrade/user_data"
-    command: ["python", "/credentials-service/server.py"]
+    entrypoint: ["python"]
+    command: ["/credentials-service/server.py"]
   web:
     image: nginx:1.27-alpine
     restart: unless-stopped
