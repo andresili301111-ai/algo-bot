@@ -88,6 +88,7 @@ def signal_frame(side="long"):
             "body_ratio": 0.6, "close": 102, "prior_high": 101, "prior_low": 99,
             "atr": 1, "close_location": 0.8, "ema20": 102, "ema50": 101,
             "ema200": 100, "roc3": 0.01, "rsi": 60,
+            "aggressive_buy_ratio": 0.70,
         }
     else:
         row = {
@@ -95,6 +96,7 @@ def signal_frame(side="long"):
             "body_ratio": 0.6, "close": 98, "prior_high": 101, "prior_low": 99,
             "atr": 1, "close_location": 0.2, "ema20": 98, "ema50": 99,
             "ema200": 100, "roc3": -0.01, "rsi": 40,
+            "aggressive_buy_ratio": 0.30,
         }
     return pd.DataFrame([row])
 
@@ -113,6 +115,18 @@ def test_false_breakout_is_rejected_without_volume_or_close_confirmation():
     df = signal_frame("long")
     df.loc[0, "close_location"] = 0.4
     assert not bool(signals.entries(df)[0].iloc[0])
+
+
+def test_tradeflow_must_confirm_the_same_direction():
+    df = signal_frame("long")
+    df.loc[0, "aggressive_buy_ratio"] = 0.40
+    long, short = signals.entries(df)
+    assert not bool(long.iloc[0]) and not bool(short.iloc[0])
+
+    df = signal_frame("short")
+    df.loc[0, "aggressive_buy_ratio"] = 0.60
+    long, short = signals.entries(df)
+    assert not bool(long.iloc[0]) and not bool(short.iloc[0])
 
 
 def test_no_lookahead_in_breakout_inputs():
