@@ -8,7 +8,7 @@ import talib.abstract as ta
 
 from freqtrade.exceptions import OperationalException
 from freqtrade.persistence import Trade
-from freqtrade.strategy import IStrategy, stoploss_from_absolute
+from freqtrade.strategy import IStrategy, merge_informative_pair, stoploss_from_absolute
 
 import orderbook_analysis
 import risk
@@ -161,7 +161,23 @@ class TrendStrategy(IStrategy):
             },
         ]
 
+    def informative_pairs(self):
+        pairs = self.config["exchange"].get("pair_whitelist", [])
+        return [(pair, timeframe) for pair in pairs for timeframe in ("1h", "4h")]
+
     def populate_indicators(self, df, metadata):
+        for timeframe in ("1h", "4h"):
+            informative = self.dp.get_pair_dataframe(pair=metadata["pair"], timeframe=timeframe)
+            if informative is None or informative.empty:
+                df[f"ema20_{timeframe}"] = float("nan")
+                df[f"ema50_{timeframe}"] = float("nan")
+                df[f"ema200_{timeframe}"] = float("nan")
+                continue
+            informative = informative.copy()
+            informative["ema20"] = ta.EMA(informative, timeperiod=20)
+            informative["ema50"] = ta.EMA(informative, timeperiod=50)
+            informative["ema200"] = ta.EMA(informative, timeperiod=200)
+            df = merge_informative_pair(df, informative, self.timeframe, timeframe, ffill=True)
         df["ema20"] = ta.EMA(df, timeperiod=20)
         df["ema50"] = ta.EMA(df, timeperiod=50)
         df["ema200"] = ta.EMA(df, timeperiod=200)
@@ -486,6 +502,14 @@ class TrendStrategy(IStrategy):
                     return "exchange_leverage_unverified_emergency_exit"
                 self._verified_trade_ids.add(trade.id)
                 self._leverage_verification_failed.discard(trade.id)
+            day_pnl = self._daily_pnl(current_time)
+            equity_now = self.wallets.get_total_stake_amount()
+            if day_pnl is None or not risk.finite(equity_now) or equity_now <= 0:
+                logger.critical("RISK HALT: daily PnL/equity unavailable; emergency exit %s", pair)
+                return "risk_data_unavailable_emergency_exit"
+            if day_pnl <= -(equity_now * risk.DAILY_LOSS):
+                logger.critical("DAILY LOSS LIMIT reached; emergency exit %s", pair)
+                return "daily_loss_limit_emergency_exit"
             elapsed_hours = max(
                 0.0, (current_time - trade.open_date_utc).total_seconds() / 3600.0
             )

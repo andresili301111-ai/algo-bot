@@ -26,6 +26,10 @@ def entries(df):
 
     trend_long = (df["ema20"] > df["ema50"]) & (df["ema50"] > df["ema200"])
     trend_short = (df["ema20"] < df["ema50"]) & (df["ema50"] < df["ema200"])
+    trend_1h_long = (df["ema20_1h"] > df["ema50_1h"]) & (df["ema50_1h"] > df["ema200_1h"])
+    trend_4h_long = (df["ema20_4h"] > df["ema50_4h"]) & (df["ema50_4h"] > df["ema200_4h"])
+    trend_1h_short = (df["ema20_1h"] < df["ema50_1h"]) & (df["ema50_1h"] < df["ema200_1h"])
+    trend_4h_short = (df["ema20_4h"] < df["ema50_4h"]) & (df["ema50_4h"] < df["ema200_4h"])
     momentum_long = (df["roc3"] > 0.001) & df["rsi"].between(52, 72)
     momentum_short = (df["roc3"] < -0.001) & df["rsi"].between(28, 48)
 
@@ -34,8 +38,8 @@ def entries(df):
     tradeflow_long = df["aggressive_buy_ratio"] >= 0.55
     tradeflow_short = df["aggressive_buy_ratio"] <= 0.45
 
-    return valid & trend_long & momentum_long & long_breakout & tradeflow_long, (
-        valid & trend_short & momentum_short & short_breakout & tradeflow_short
+    return valid & trend_long & trend_1h_long & trend_4h_long & momentum_long & long_breakout & tradeflow_long, (
+        valid & trend_short & trend_1h_short & trend_4h_short & momentum_short & short_breakout & tradeflow_short
     )
 
 
