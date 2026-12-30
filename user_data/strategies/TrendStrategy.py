@@ -207,15 +207,27 @@ class TrendStrategy(IStrategy):
             fetch_positions = getattr(exchange, "fetch_positions", None)
             if not callable(fetch_positions):
                 return False
-            positions = fetch_positions([pair]) or []
+            positions = fetch_positions(pair) or []
             for position in positions:
                 if position.get("symbol") != pair or position.get("side") != side:
                     continue
+                info = position.get("info") or {}
                 contracts = position.get("contracts")
                 leverage = position.get("leverage")
                 if leverage is None:
-                    leverage = (position.get("info") or {}).get("leverage")
-                # CCXT normalizes these to numbers, but Bybit's raw payload uses strings.
+                    leverage = info.get("leverage")
+                # Some CCXT exchange responses omit leverage but expose initial margin %.
+                if leverage is None:
+                    initial_margin_pct = position.get("initialMarginPercentage")
+                    if initial_margin_pct is None:
+                        initial_margin_pct = info.get("initialMarginPercentage")
+                    try:
+                        initial_margin_pct = float(initial_margin_pct)
+                        if initial_margin_pct > 0:
+                            leverage = 1.0 / initial_margin_pct
+                    except (TypeError, ValueError):
+                        leverage = None
+                # CCXT normalizes these to numbers, but raw exchange payloads may use strings.
                 try:
                     contracts = float(contracts)
                     leverage = float(leverage)
