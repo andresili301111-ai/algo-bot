@@ -1,5 +1,6 @@
 import json, sys
 from pathlib import Path
+import math
 import pandas as pd
 
 ROOT = Path(__file__).parents[1] / "user_data"
@@ -19,6 +20,23 @@ def test_limits_block_entry():
     assert not risk.entry_allowed(1000, -20, 0)
     assert not risk.entry_allowed(1000, 0, risk.MAX_OPEN)
     assert not risk.entry_allowed(0, 0, 0)
+
+
+def test_risk_rejects_non_finite_or_non_numeric_values():
+    for invalid in (math.nan, math.inf, -math.inf, True, "1000", None, 10**1000):
+        assert not risk.entry_allowed(invalid, 0, 0)
+        assert not risk.entry_allowed(1000, invalid, 0)
+        assert risk.stake(invalid, 1) == 0
+
+
+def test_risk_rejects_invalid_open_trade_count():
+    for invalid in (-1, True, 1.5, "0", None):
+        assert not risk.entry_allowed(1000, 0, invalid)
+
+
+def test_stake_rejects_invalid_minimum_order_size():
+    for invalid in (math.nan, math.inf, -1, True, "10"):
+        assert risk.stake(1000, invalid) == 0
 
 
 def frame(rsi, fast, slow):

@@ -31,7 +31,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 20));
   await tick();
   assert(calls.length > afterFirst, "повторное нажатие должно отправить новый запрос");
   assert(calls.some(c => c.endsWith("/api/v1/balance")), "запрос баланса не отправлен");
-  assert(!html.includes("id=\\"login\\""), "форма входа не должна отображаться");
+  assert(!html.includes('id="login"'), "форма входа не должна отображаться");
   assert(html.includes('data-act="start"') && html.includes('data-act="pause"') &&
          html.includes('data-act="panic"'), "основные управляющие кнопки должны присутствовать");
   console.log("web OK: repeated clicks remain active after API errors");
