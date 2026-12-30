@@ -12,8 +12,8 @@
       if (!response.ok) throw new Error("status unavailable");
       const data = await response.json();
       status.textContent = data.configured
-        ? "Bybit Demo подключён · ключи сохранены на сервере"
-        : "Bybit Demo ещё не подключён";
+        ? "Bybit Demo Futures подключён · ключи зашифрованы на сервере"
+        : "Bybit Demo Futures ещё не подключён";
     } catch (_) {
       status.textContent = "Не удалось проверить подключение";
     }
@@ -24,7 +24,7 @@
     event.preventDefault();
     if (submit.disabled) return;
     submit.disabled = true;
-    status.textContent = "Проверяем ключи через Bybit Demo…";
+    status.textContent = "Проверяем ключи через Bybit Demo Futures…";
     try {
       const response = await fetch("/credentials/save", {
         method: "POST",
@@ -38,7 +38,7 @@
       secretInput.value = "";
       status.textContent = result.message;
     } catch (error) {
-      status.textContent = error.message || "Ошибка подключения к Bybit Demo";
+      status.textContent = error.message || "Ошибка подключения к Bybit Demo Futures";
     } finally {
       submit.disabled = false;
     }

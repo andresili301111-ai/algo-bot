@@ -3,3 +3,7 @@ main = "worker.js"
 account_id = "7ad081bb85ca60e5ad7a3859864fca45"
 compatibility_date = "2026-12-29"
 workers_dev = true
+
+[[kv_namespaces]]
+binding = "DEMO_CREDENTIALS"
+id = "ff6fd6cfb95c449998e40bdb6f938742"

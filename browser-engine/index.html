@@ -3,7 +3,7 @@
 <body><h1>Algo Bot · Browser Engine</h1>
 <section aria-labelledby="credentials-heading">
 <h2 id="credentials-heading">Подключение Bybit Demo</h2>
-<p>Эти ключи подключают серверный торговый движок Freqtrade к Bybit Demo. Браузерный анализатор ниже остаётся режимом чтения публичных данных. Ключи не сохраняются в браузере. Для API-ключа включите чтение и торговлю, отключите вывод средств.</p>
+<p>Ключи проверяются непосредственно через Bybit Demo API и сохраняются на сервере в зашифрованном виде. Используется только Demo Trading. Используется только Bybit Demo Futures (USDT Perpetual). Для API-ключа включите Contract Trade: Order и Position. Все остальные разрешения, включая Spot, Wallet, переводы и вывод, должны быть отключены.</p>
 <form id="credentials-form">
 <label for="api-key">API Key</label><input id="api-key" name="apiKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="256">
 <label for="api-secret">API Secret</label><input id="api-secret" name="apiSecret" type="password" autocomplete="new-password" required maxlength="256">
