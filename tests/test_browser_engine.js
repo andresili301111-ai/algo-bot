@@ -70,7 +70,7 @@ assert.equal(typeof sandbox.window.createBybitDemoClient, "function");
   });
   const wallet = await client.checkConnection();
   assert.equal(wallet.totalEquity, "100");
-  assert.match(privateRequest.url, /^https:\/\/api-demo\\.bybit\\.com\/v5\/account\/wallet-balance/);
+  assert.match(privateRequest.url, /^https:\/\/api-demo\.bybit\\.com\/v5\/account\/wallet-balance/);
   assert.equal(privateRequest.options.headers["X-BAPI-API-KEY"], "demo-key");
   assert(privateRequest.options.headers["X-BAPI-SIGN"]);
   assert(!JSON.stringify(privateRequest.options.headers).includes("demo-secret"));
