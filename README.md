@@ -38,7 +38,9 @@ Freqtrade + Bybit Futures Demo, одна стратегия TrendStrategy и м�
 - Trend & Momentum: EMA20/50/200, ADX, RSI, ROC и составные trend/momentum scores.
 - False-breakout filter: закрытие за предыдущим 20-свечным диапазоном, подтверждение объёмом, положением закрытия и размером тела свечи.
 - Volatility filter: ATR и ATR% с ограничениями для 100x.
-- Liquidity filter: максимальный спред и глубина первых пяти уровней стакана.
+- Liquidity filter: максимальный спред и глубина первых уровней стакана.
+- Direction confirmation: три последовательных L2-снимка стакана, Order Book Imbalance, microprice и Order Flow Imbalance; свежесть данных обязательна, устойчивые крупные встречные заявки блокируют вход.
+- Aggressive trade flow: доля покупок/продаж по публичным исполнениям в текущей свече должна подтверждать Long/Short. Если публичные сделки или стакан недоступны, новый вход запрещён.
 - Adaptive ATR stop: стоп на основе 1.5 ATR, ограниченный допустимым движением цены.
 - Take Profit / PnL: оценка gross/net PnL, обеих комиссий, проскальзывания и резерва funding.
 - Position sizing: расчёт залога от риска, плеча, расстояния до стопа и доступного лимита маржи.
@@ -58,14 +60,15 @@ docker compose run --rm freqtrade list-strategies --strategy-path user_data/stra
 Для загрузки исторических данных и бэктеста используется отдельный конфиг `user_data/backtest.json`:
 
 ```bash
-docker compose run --rm freqtrade download-data --config user_data/config.json --config user_data/backtest.json --timeframes 15m --timerange 20250101-
+docker compose run --rm freqtrade download-data --config user_data/config.json --config user_data/backtest.json --timeframes 15m --timerange 20250101- --dl-trades
 docker compose run --rm freqtrade backtesting --config user_data/config.json --config user_data/backtest.json --strategy TrendStrategy --timerange 20250201-
 docker compose run --rm freqtrade lookahead-analysis --config user_data/config.json --config user_data/backtest.json --strategy TrendStrategy --timerange 20250201-
 ```
 
 ## Режимы и управление
 
-- `user_data/config.json` запускает Bybit Futures Demo, isolated margin, строгое плечо 100x.
+- `user_data/config.json` запускает Bybit Futures Demo, isolated margin, строгое плечо 100x и сбор публичных сделок для фильтра потока агрессивных покупок/продаж.
+- Orderflow processing в Freqtrade — экспериментальная функция: она использует сырые публичные сделки, увеличивает время старта и потребление памяти. Исторический тест с этим фильтром требует загрузки trade data через `download-data --dl-trades`.
 - `user_data/spot.json` — отдельная незавершённая заготовка для Spot. Spot и Futures не запускаются одновременно одним экземпляром.
 - `backtest.json` предназначен только для исторического тестирования. Это не режим торговли.
 - «Пауза входов» вызывает REST `POST /pause`: новые сделки не открываются, существующие позиции продолжают сопровождаться.
@@ -80,7 +83,8 @@ docker compose run --rm freqtrade lookahead-analysis --config user_data/config.j
 - Оценка PnL не является гарантией цены исполнения: гэпы, задержка, частичные исполнения, funding и проскальзывание могут увеличить итог.
 - Стоп-лосс не гарантирует максимальный убыток при резком движении или сбое биржи/сети.
 - 100x чрезвычайно рискованно. До отдельной проверки на Bybit Demo не переводите систему на реальные средства.
-- Не проверены реальное Demo исполнение, фактическое принятие 100x для обеих пар, частичные исполнения, рестарт с открытой позицией и длительная работа.
+- Order-book imbalance и trade-flow — фильтры подтверждения, а не самостоятельный прогноз цены; короткоживущие и снятые заявки могут давать ложные сигналы.
+- Не проверены реальное Demo исполнение, фактическое принятие 100x для обеих пар, частичные исполнения, рестарт с открытой позицией и длительная работа. Новые order-flow фильтры также требуют отдельной проверки на Bybit Demo и исторических данных.
 
 ## Используемые проекты
 
