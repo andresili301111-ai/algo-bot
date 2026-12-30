@@ -169,13 +169,16 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > MAX_BODY:
                 raise ValueError("Некорректный размер запроса.")
             payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError("Некорректный формат запроса.")
             validate_and_store(payload.get("apiKey"), payload.get("apiSecret"))
             reload_state = reload_engine()
-            message = (
-                "Ключи проверены через Bybit Demo и сохранены на сервере."
-                if reload_state == "reloaded"
-                else "Ключи проверены и сохранены. Торговый движок запускается с новой конфигурацией."
-            )
+            if reload_state == "reloaded":
+                message = "Ключи проверены через Bybit Demo, сохранены и применены торговым движком."
+            elif reload_state == "starting":
+                message = "Ключи проверены и сохранены. Торговый движок запускается автоматически."
+            else:
+                message = "Ключи проверены и сохранены, но автоматическую перезагрузку движка подтвердить не удалось. Проверьте пароль Freqtrade API и статус движка."
             self.send_json(200, {
                 "ok": True,
                 "configured": True,
