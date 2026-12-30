@@ -29,8 +29,13 @@ def entries(df):
     momentum_long = (df["roc3"] > 0.001) & df["rsi"].between(52, 72)
     momentum_short = (df["roc3"] < -0.001) & df["rsi"].between(28, 48)
 
-    return valid & trend_long & momentum_long & long_breakout, (
-        valid & trend_short & momentum_short & short_breakout
+    # Public trade prints are classified by aggressor side: buy pressure must
+    # support longs and sell pressure must support shorts. Missing data fails closed.
+    tradeflow_long = df["aggressive_buy_ratio"] >= 0.55
+    tradeflow_short = df["aggressive_buy_ratio"] <= 0.45
+
+    return valid & trend_long & momentum_long & long_breakout & tradeflow_long, (
+        valid & trend_short & momentum_short & short_breakout & tradeflow_short
     )
 
 

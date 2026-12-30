@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections import deque
 from datetime import timedelta, timezone
 
 import talib.abstract as ta
@@ -9,6 +10,7 @@ from freqtrade.exceptions import OperationalException
 from freqtrade.persistence import Trade
 from freqtrade.strategy import IStrategy, stoploss_from_absolute
 
+import orderbook_analysis
 import risk
 import signals
 
@@ -63,6 +65,8 @@ class TrendStrategy(IStrategy):
         self._last_funding_refresh = None
         self._verified_trade_ids = set()
         self._leverage_verification_failed = set()
+        self._orderbook_samples = {}
+        self._last_orderbook_sample = {}
 
     def bot_start(self, **kwargs):
         """Load exchange risk tiers once; no Demo entry without authoritative tier data."""
@@ -99,6 +103,7 @@ class TrendStrategy(IStrategy):
         runmode = getattr(self.config.get("runmode"), "value", "")
         if runmode not in ("live", "dry_run"):
             return
+        self._sample_orderbooks(current_time)
         if (
             self._last_funding_refresh is not None
             and current_time - self._last_funding_refresh < timedelta(minutes=1)
@@ -118,6 +123,30 @@ class TrendStrategy(IStrategy):
             except Exception:
                 # A conservative reserve is used if the funding feed is temporarily absent.
                 self._funding_reserves[pair] = risk.FUNDING_RESERVE_PER_8H
+
+    def _sample_orderbooks(self, current_time):
+        """Poll Bybit L2 depth every 10 seconds; failed samples invalidate confirmation."""
+        for pair in self.config["exchange"].get("pair_whitelist", []):
+            previous_time = self._last_orderbook_sample.get(pair)
+            if previous_time is not None and current_time - previous_time < timedelta(seconds=10):
+                continue
+            self._last_orderbook_sample[pair] = current_time
+            history = self._orderbook_samples.setdefault(pair, deque(maxlen=3))
+            previous = history[-1] if history and isinstance(history[-1], dict) else None
+            try:
+                book = self.dp.orderbook(pair, 10)
+                snapshot = orderbook_analysis.analyze_orderbook(book, previous=previous)
+                if snapshot is None:
+                    raise ValueError("incomplete or invalid order book")
+                snapshot["timestamp"] = current_time
+                history.append(snapshot)
+            except Exception:
+                history.append(None)
+                logger.warning("Order-book sample unavailable for %s; directional entries blocked", pair, exc_info=True)
+
+    def _book_confirms_direction(self, pair, side, current_time):
+        history = list(self._orderbook_samples.get(pair, []))
+        return orderbook_analysis.direction_confirms(history, side, current_time)
 
     @property
     def protections(self):
@@ -153,6 +182,13 @@ class TrendStrategy(IStrategy):
             + (df["ema50"] - df["ema200"]) / df["atr"].replace(0, float("nan"))
         )
         df["momentum_score"] = df["roc3"] * 100.0 + (df["rsi"] - 50.0) / 50.0
+        if "trades" in df.columns:
+            df["aggressive_buy_ratio"] = df["trades"].apply(
+                orderbook_analysis.aggressive_buy_ratio
+            )
+        else:
+            # Missing public trade flow must never be treated as neutral confirmation.
+            df["aggressive_buy_ratio"] = float("nan")
         return df
 
     def populate_entry_trend(self, df, metadata):
@@ -281,23 +317,14 @@ class TrendStrategy(IStrategy):
         return day_pnl if risk.finite(day_pnl) else None
 
     def _book_is_liquid(self, pair, notional):
-        book = self.dp.orderbook(pair, 5)
-        bids = book.get("bids") or []
-        asks = book.get("asks") or []
-        if not bids or not asks:
+        book = self.dp.orderbook(pair, 10)
+        metrics = orderbook_analysis.analyze_orderbook(book)
+        if metrics is None:
             return False
-        bid = float(bids[0][0])
-        ask = float(asks[0][0])
-        if min(bid, ask) <= 0 or ask < bid:
-            return False
-        mid = (bid + ask) / 2.0
-        spread = (ask - bid) / mid
-        bid_depth = sum(float(price) * float(amount) for price, amount in bids)
-        ask_depth = sum(float(price) * float(amount) for price, amount in asks)
         return (
-            spread <= risk.MAX_SPREAD_PCT
-            and bid_depth >= notional * risk.MIN_BOOK_DEPTH_MULTIPLE
-            and ask_depth >= notional * risk.MIN_BOOK_DEPTH_MULTIPLE
+            metrics["spread_pct"] <= risk.MAX_SPREAD_PCT
+            and metrics["bid_depth"] >= notional * risk.MIN_BOOK_DEPTH_MULTIPLE
+            and metrics["ask_depth"] >= notional * risk.MIN_BOOK_DEPTH_MULTIPLE
         )
 
     def custom_stake_amount(
@@ -399,9 +426,13 @@ class TrendStrategy(IStrategy):
 
             # In live/Demo mode, missing order-book data blocks the order.
             runmode = getattr(self.config.get("runmode"), "value", "")
-            if runmode in ("live", "dry_run") and not self._book_is_liquid(pair, notional):
-                logger.warning("ENTRY BLOCKED %s: spread/depth check failed", pair)
-                return False
+            if runmode in ("live", "dry_run"):
+                if not self._book_is_liquid(pair, notional):
+                    logger.warning("ENTRY BLOCKED %s: spread/depth check failed", pair)
+                    return False
+                if not self._book_confirms_direction(pair, side, current_time):
+                    logger.info("ENTRY BLOCKED %s %s: order-book direction confirmation missing", pair, side)
+                    return False
 
             logger.info(
                 "ENTRY ESTIMATE %s %s 100x: notional=%.4f, margin=%.4f, "
