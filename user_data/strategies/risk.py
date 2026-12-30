@@ -1,9 +1,9 @@
 """Conservative risk and PnL calculations for Bybit Futures Demo.
 
-All amounts are quote-currency (USDT). Stake is isolated collateral before leverage.
-The liquidation estimate is deliberately conservative but remains an estimate:
-Bybit's exact maintenance-margin tier and exchange-side liquidation price are
-authoritative and must be checked in Demo before any order is considered safe.
+All amounts are USDT. Stake is isolated collateral before leverage.
+The strategy uses Bybit/Freqtrade's fetched leverage tiers for its pre-entry
+liquidation estimate. A fallback MMR exists only for isolated unit tests and
+must not be used by the live/Demo entry gate.
 """
 from __future__ import annotations
 
@@ -19,9 +19,7 @@ ATR_STOP_MULTIPLIER = 1.5
 MAX_STOP_PRICE_DISTANCE = 0.003  # 0.30% underlying price move at 100x
 MIN_STOP_PRICE_DISTANCE = 0.0005
 LIQUIDATION_BUFFER = 0.20
-# Conservative fallback for first-tier BTC/ETH USDT perpetual calculations.
-# If Bybit's current risk tier has a higher MMR, the exchange value must win.
-MAINTENANCE_MARGIN_RATE_FALLBACK = 0.005
+MAINTENANCE_MARGIN_RATE_FALLBACK = 0.005  # tests only; never used for Demo entries
 
 ESTIMATED_TAKER_FEE = 0.0006
 ESTIMATED_SLIPPAGE = 0.0002
@@ -62,13 +60,39 @@ def margin_budget(equity: float, allocated_margin: float) -> float:
     return max(0.0, equity * MAX_MARGIN_FRACTION - allocated_margin)
 
 
+def maintenance_margin_rate_for_notional(
+    tiers: object, notional: float, required_leverage: float = MAX_LEVERAGE
+) -> float | None:
+    """Return MMR from the Bybit tier covering notional, or fail closed."""
+    if not isinstance(tiers, (list, tuple)) or not _positive(notional):
+        return None
+    for tier in tiers:
+        if not isinstance(tier, dict):
+            continue
+        minimum = tier.get("minNotional", 0.0)
+        maximum = tier.get("maxNotional")
+        max_leverage = tier.get("maxLeverage")
+        mmr = tier.get("maintenanceMarginRate")
+        if not finite(minimum) or not finite(max_leverage) or not finite(mmr):
+            continue
+        if maximum is not None and not finite(maximum):
+            continue
+        if float(max_leverage) < required_leverage or float(mmr) < 0:
+            continue
+        if float(notional) >= float(minimum) and (
+            maximum is None or float(notional) <= float(maximum)
+        ):
+            return float(mmr)
+    return None
+
+
 def estimate_liquidation_price(
     entry_price: float,
     side: str,
     leverage: float,
     maintenance_margin_rate: float = MAINTENANCE_MARGIN_RATE_FALLBACK,
 ) -> float | None:
-    """Approximate isolated liquidation price from initial margin and MMR."""
+    """Approximate isolated liquidation price from initial margin and tier MMR."""
     if (
         not _positive(entry_price)
         or not _positive(leverage)
@@ -88,7 +112,7 @@ def liquidation_safe_stop_price(
     entry_price: float,
     side: str,
     leverage: float,
-    maintenance_margin_rate: float = MAINTENANCE_MARGIN_RATE_FALLBACK,
+    maintenance_margin_rate: float,
     buffer: float = LIQUIDATION_BUFFER,
 ) -> float | None:
     """Freqtrade-style buffered liquidation boundary; stop must stay inside it."""
@@ -139,7 +163,7 @@ def estimate_pnl(
     gross = direction * (float(exit_price) - float(entry_price)) / float(entry_price) * entry_notional
     entry_fee = entry_notional * (float(fee_rate) + float(slippage_rate))
     exit_fee = exit_notional * (float(fee_rate) + float(slippage_rate))
-    # Charge the reserve for either side; this avoids assuming a funding receipt.
+    # Charge the reserve for either side; do not assume a funding receipt.
     funding = entry_notional * float(funding_rate_per_8h) * float(funding_periods)
     total_costs = entry_fee + exit_fee + funding
     return {
@@ -182,8 +206,7 @@ def stake_for_risk(
         return 0.0
     risk_amount = equity * RISK_PER_TRADE
     risk_limited_stake = risk_amount / loss_fraction_of_margin
-    stake = min(risk_limited_stake, margin_budget(equity, equity - available_margin))
-    stake = min(stake, available_margin)
+    stake = min(risk_limited_stake, available_margin)
     if min_stake is not None and stake < min_stake:
         return 0.0
     return max(0.0, stake)
