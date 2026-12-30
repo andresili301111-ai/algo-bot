@@ -44,18 +44,20 @@ class TrendStrategy(IStrategy):
     def __init__(self, config):
         super().__init__(config)
         exchange = config.get("exchange", {})
-        if (
-            config.get("dry_run") is not False
-            or exchange.get("demo_trading") is not True
-            or config.get("trading_mode") != "futures"
-            or config.get("margin_mode") != "isolated"
-        ):
-            raise OperationalException(
-                "TrendStrategy разрешена только на Bybit Futures isolated Demo "
-                "(dry_run=false, exchange.demo_trading=true)."
-            )
+        runmode = getattr(config.get("runmode"), "value", "")
+        is_backtest = runmode in ("backtest", "hyperopt")
+        if config.get("trading_mode") != "futures" or config.get("margin_mode") != "isolated":
+            raise OperationalException("TrendStrategy requires isolated Futures.")
         if exchange.get("name") != "bybit":
             raise OperationalException("Эта стратегия настроена только для Bybit.")
+        if is_backtest:
+            if config.get("dry_run") is not True:
+                raise OperationalException("Backtesting must use Freqtrade dry-run mode.")
+        elif config.get("dry_run") is not False or exchange.get("demo_trading") is not True:
+            raise OperationalException(
+                "Live execution is disabled. Use Bybit Futures Demo only "
+                "(dry_run=false, exchange.demo_trading=true)."
+            )
         self._leverage_tiers = {}
         self._funding_reserves = {}
         self._last_funding_refresh = None
@@ -63,6 +65,10 @@ class TrendStrategy(IStrategy):
     def bot_start(self, **kwargs):
         """Load exchange risk tiers once; no Demo entry without authoritative tier data."""
         exchange = getattr(self.dp, "_exchange", None)
+        runmode = getattr(self.config.get("runmode"), "value", "")
+        if runmode in ("backtest", "hyperopt"):
+            self._leverage_tiers = getattr(exchange, "_leverage_tiers", {}) or {}
+            return
         loader = getattr(exchange, "load_leverage_tiers", None)
         if not callable(loader):
             raise OperationalException("Bybit leverage-tier API unavailable; entries disabled.")
@@ -170,7 +176,13 @@ class TrendStrategy(IStrategy):
 
     def _maintenance_margin_rate(self, pair, notional):
         tiers = self._leverage_tiers.get(pair)
-        return risk.maintenance_margin_rate_for_notional(tiers, notional)
+        rate = risk.maintenance_margin_rate_for_notional(tiers, notional)
+        # Historical backtests may not carry exchange tiers; use the conservative
+        # test-only assumption there. Demo entries never use this fallback.
+        runmode = getattr(self.config.get("runmode"), "value", "")
+        if rate is None and runmode in ("backtest", "hyperopt"):
+            return risk.MAINTENANCE_MARGIN_RATE_FALLBACK
+        return rate
 
     def _funding_reserve(self, pair):
         value = self._funding_reserves.get(pair, risk.FUNDING_RESERVE_PER_8H)
