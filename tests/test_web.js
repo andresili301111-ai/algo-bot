@@ -32,6 +32,15 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 20));
   assert(calls.length > afterFirst, "повторное нажатие должно отправить новый запрос");
   assert(calls.some(c => c.endsWith("/api/v1/balance")), "запрос баланса не отправлен");
   assert(!html.includes('id="login"'), "форма входа не должна отображаться");
+  for (const control of ['data-act="start"', 'data-act="pause"', 'data-act="panic"',
+                        'data-view="status"', 'data-view="balance"',
+                        'data-view="trades?limit=20"', 'data-view="logs?limit=30"']) {
+    assert(html.includes(control), "missing dashboard control: " + control);
+  }
+  assert(html.includes('id="credentials-form"'), "Bybit Demo credentials form must be on the main page");
+  assert(html.includes('id="remove-credentials"'), "saved credentials removal control must be present");
+  const worker = fs.readFileSync(path.join(__dirname, "../worker.js"), "utf8");
+  assert(worker.includes('return secureResponse(HTML,200'), "Worker root route must serve the trading dashboard");
   assert(html.includes('data-act="start"') && html.includes('data-act="pause"') &&
          html.includes('data-act="panic"'), "основные управляющие кнопки должны присутствовать");
   console.log("web OK: repeated clicks remain active after API errors");
