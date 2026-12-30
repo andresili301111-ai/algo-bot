@@ -97,3 +97,13 @@ docker compose run --rm freqtrade lookahead-analysis --config user_data/config.j
 
 - https://github.com/freqtrade/freqtrade — единственный торговый движок и владелец ордеров/состояния.
 - https://github.com/ccxt/ccxt — биржевой API-слой, используемый Freqtrade.
+
+
+## Cloudflare deployment
+
+- `worker.js` is the source for the existing `algo-bot-site` Worker. The embedded browser-engine files are refreshed from `browser-engine/` in this repository.
+- GitHub Actions deploys the Worker only after the `CI` workflow succeeds on `main`. The workflow can also be started manually.
+- Add the repository Actions secret `CLOUDFLARE_API_TOKEN` with Cloudflare Workers Scripts Edit permission. The account ID and Worker name are already in `wrangler.toml`.
+- `--keep-vars` preserves existing remote secret bindings during deployment.
+- To enable Bybit credential saving, the Worker variable `CREDENTIALS_API_URL` must point to the private HTTPS origin for the credentials service. The Freqtrade engine separately requires `BOT_API_URL`.
+- The Docker services are not hosted by Cloudflare Workers. They need a persistent VPS and must be deployed separately before the credential form and trading API can work.
