@@ -29,6 +29,8 @@ jobs:
         run: python -m pytest -q tests
       - name: Run web UI regression test
         run: node tests/test_web.js
+      - name: Run Safari browser engine tests
+        run: node tests/test_browser_engine.js
       - name: Smoke-test strategy with the pinned Freqtrade runtime
         run: |
           docker run --rm \
