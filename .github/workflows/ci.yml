@@ -27,6 +27,11 @@ jobs:
         run: python -m pip install --upgrade pip pytest pandas
       - name: Run Python tests
         run: python -m pytest -q tests
+      - name: Validate Docker Compose and startup script
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          sh -n docker/wait-for-credentials.sh
       - name: Run web UI regression test
         run: node tests/test_web.js
       - name: Run Safari browser engine tests
