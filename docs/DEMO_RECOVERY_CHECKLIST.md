@@ -50,3 +50,24 @@ order execution, partial-fill reconciliation, exchange-side stop persistence,
 or restart recovery. Those require a controlled Bybit Demo integration test
 with actual exchange responses. Do not enable Live trading as part of this
 checklist.
+
+## Reference projects reviewed
+
+The following active open-source trading projects were reviewed for architecture
+and safety patterns. No source code was copied:
+
+- [Freqtrade](https://github.com/freqtrade/freqtrade): SQLite trade persistence,
+  exchange-aware order handling, strategy protections, and FreqAI as an optional
+  model layer. This is the runtime already used by Algo Bot, so its native
+  capabilities should be preferred over duplicate custom components.
+- [NautilusTrader](https://github.com/nautechsystems/nautilus_trader):
+  event-driven lifecycle, explicit venue adapters, and separation between
+  strategy control and execution. The useful principle here is clear ownership
+  and reconciliation boundaries, not importing another engine.
+- [Hummingbot](https://github.com/hummingbot/hummingbot): reusable order
+  lifecycle executors and position-level triple-barrier risk controls. The
+  applicable lesson is to test order state transitions and protective exits
+  independently from signal generation.
+
+These references informed the checklist and test boundaries only. They are not
+new runtime dependencies.
