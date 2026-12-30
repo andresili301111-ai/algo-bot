@@ -3,6 +3,8 @@ const core = require("../browser-engine/core.js");
 const bybit = require("../browser-engine/bybit-public.js");
 assert.deepEqual(core.ema([1, 2, 3, 4], 2).slice(1), [1.5, 2.5, 3.5]);
 assert(Number.isNaN(core.ema([1, NaN, 3], 2)[1]));
+assert.equal(core.rsi([10, 10, 10, 10, 10], 2)[4], 50);
+assert.equal(core.rsi([10, 11, 12, 13, 14], 2)[4], 100);
 const now = Date.now();
 const candles = [];
 for (let i = 0; i < 260; i++) { const open = 100 + i * 0.1, close = open + 0.08; candles.push({ startTime: now - (260 - i) * 900000, open, high: close + 0.05, low: open - 0.05, close, volume: 100 + (i % 7) }); }
@@ -29,6 +31,9 @@ assert.equal(core.evaluateSignals(null, null, null, micro).long, false);
   });
   assert.equal(response.length, 2);
   assert(response[0].startTime < response[1].startTime);
+  await assert.rejects(() => bybit.fetchKlines("BTCUSDT", "15", 2, async () => ({
+    ok: true, json: async () => ({ retCode: 0, result: { list: [[String(now - 8 * 3600000), "101", "103", "100", "102", "10", "1020"]] } })
+  })), /stale/);
   await assert.rejects(() => bybit.fetchKlines("BTCUSDT", "5", 2, async () => {}), /Unsupported timeframe/);
   const market = await bybit.fetchMarketConfirmation("BTCUSDT", async url => ({
     ok: true, json: async () => url.includes("orderbook")
