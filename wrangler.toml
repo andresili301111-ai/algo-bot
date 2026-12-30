@@ -1,0 +1,5 @@
+name = "algo-bot-site"
+main = "worker.js"
+account_id = "7ad081bb85ca60e5ad7a3859864fca45"
+compatibility_date = "2026-12-29"
+workers_dev = true
