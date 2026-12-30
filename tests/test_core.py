@@ -89,6 +89,8 @@ def signal_frame(side="long"):
             "atr": 1, "close_location": 0.8, "ema20": 102, "ema50": 101,
             "ema200": 100, "roc3": 0.01, "rsi": 60,
             "aggressive_buy_ratio": 0.70,
+            "ema20_1h": 102, "ema50_1h": 101, "ema200_1h": 100,
+            "ema20_4h": 103, "ema50_4h": 102, "ema200_4h": 101,
         }
     else:
         row = {
@@ -97,6 +99,8 @@ def signal_frame(side="long"):
             "atr": 1, "close_location": 0.2, "ema20": 98, "ema50": 99,
             "ema200": 100, "roc3": -0.01, "rsi": 40,
             "aggressive_buy_ratio": 0.30,
+            "ema20_1h": 98, "ema50_1h": 99, "ema200_1h": 100,
+            "ema20_4h": 97, "ema50_4h": 98, "ema200_4h": 99,
         }
     return pd.DataFrame([row])
 
@@ -153,3 +157,14 @@ def test_futures_demo_config_is_fixed_to_100x_and_half_margin_cap():
     assert config["liquidation_buffer"] == risk.LIQUIDATION_BUFFER
     assert risk.MAX_LEVERAGE == 100
     assert risk.MAX_MARGIN_FRACTION == 0.5
+
+
+def test_higher_timeframe_trend_must_confirm_entry_direction():
+    df = signal_frame("long")
+    df.loc[0, "ema20_1h"] = 99
+    long, short = signals.entries(df)
+    assert not bool(long.iloc[0]) and not bool(short.iloc[0])
+    df = signal_frame("short")
+    df.loc[0, "ema20_4h"] = 101
+    long, short = signals.entries(df)
+    assert not bool(long.iloc[0]) and not bool(short.iloc[0])
