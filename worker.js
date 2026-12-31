@@ -68,7 +68,11 @@ async function bybitDemoRequest(apiKey,apiSecret,path){
   if(code===10003)throw new Error("Bybit Demo не распознал API Key (10003). Создайте ключ именно внутри Demo Trading.");
   if(code===10002)throw new Error("Bybit отклонил временную метку (10002) даже после синхронизации с сервером. Повторите попытку позже.");
   if(code===10005)throw new Error("Bybit отклонил запрос из-за разрешений API (10005). Проверьте разрешения Contract Trade: Order и Position.");
-  if(code===10006)throw new Error("Превышен лимит запросов Bybit (10006). Подождите и повторите попытку.");
+  if(code===10006)throw new Error("Превышен лимит запросов Bybit (10006). Подождите минуту и повторите попытку.");
+  if(code===10009)throw new Error("Bybit заблокировал запрос по IP (10009). Проверьте ограничения доступа к API-ключу.");
+  if(code===10010)throw new Error("IP-адрес запроса не входит в белый список API-ключа (10010). Для Cloudflare Worker отключите IP whitelist у Demo API-ключа либо используйте подходящую фиксированную исходящую сеть.");
+  if(code===10017)throw new Error("Bybit не поддерживает этот API endpoint для текущего аккаунта или среды (10017). Убедитесь, что ключ создан именно в Demo Trading.");
+  if(code===10024)throw new Error("Bybit отклонил запрос по требованиям соответствия аккаунта (10024). Проверьте ограничения Demo-аккаунта.");
   throw new Error("Bybit Demo API отклонил запрос (code "+(Number.isFinite(code)?code:"unknown")+"): "+String(data&&data.retMsg||"unknown error"));
  }
  throw new Error("Bybit Demo не принял запрос после повторной синхронизации времени.");
