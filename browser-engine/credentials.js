@@ -32,9 +32,11 @@
       });
       const data = await readResponse(response);
       status.textContent = data.configured
-        ? (data.engineConfigured
-          ? "Ключ Bybit Demo проверен и сохранён · торговый движок подключён"
-          : "Ключ Bybit Demo проверен и сохранён · торговый движок пока не подключён")
+        ? (data.withdrawPermission
+          ? "Ключ сохранён, но торговля заблокирована: отключите разрешение Withdraw."
+          : data.futuresTradeAvailable
+            ? "Ключ Bybit Demo проверен · разрешение на Futures Demo подтверждено"
+            : "Ключ действителен, но нужны Contract Trade: Order и Position.")
         : (data.error || "Bybit Demo Futures ещё не подключён");
       if (remove) remove.hidden = !data.configured;
     } catch (error) {
