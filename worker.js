@@ -317,11 +317,11 @@ async function closeDemoPosition(c,env,position,reason){
 async function manageDemoPositions(c,env){
  let state=await demoState(env),owned=state.botPositions||{},symbols=Object.keys(owned),actions=[],snapshot;
  try{snapshot=await demoSnapshot(c);}
- catch(error){state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);throw new Error("Данные аккаунта недоступны: торговля остановлена. Биржевые Stop Loss остаются активными. "+String(error.message||error));}
+ catch(error){state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="account_snapshot_failed: "+String(error.message||error);await putDemoState(env,state);throw new Error("Данные аккаунта недоступны: торговля остановлена. Биржевые Stop Loss остаются активными. "+String(error.message||error));}
  let dayPnl;
  try{dayPnl=await demoDailyPnl(c,snapshot.positions);}
  catch(error){
-  state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);
+  state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="daily_pnl_unavailable: "+String(error.message||error);await putDemoState(env,state);
   for(const p of snapshot.positions.filter(p=>owned[p.symbol]))actions.push(await closeDemoPosition(c,env,p,"safety_exit"));
   return actions;
  }
@@ -330,7 +330,7 @@ async function manageDemoPositions(c,env){
  for(const symbol of symbols)if(!openBySymbol.has(symbol)){delete owned[symbol];state.cooldowns[symbol]=Date.now();}
  state.botPositions=owned;
  if(dayPnl<=-snapshot.equity*DR.day){
-  state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);
+  state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="daily_loss_limit";await putDemoState(env,state);
   for(const p of snapshot.positions.filter(p=>owned[p.symbol]))actions.push(await closeDemoPosition(c,env,p,"daily_loss_limit"));
   return actions;
  }
@@ -372,7 +372,7 @@ async function manageDemoPositions(c,env){
 async function demoExecute(c,env,b){
  if(!DEMO_SYMBOLS.includes(b.symbol)||!["long","short"].includes(b.side)||!Number.isFinite(Number(b.candleStart)))throw new Error("Некорректный сигнал.");
  let state=await demoState(env);if(!state.running)throw new Error("Торговый движок остановлен.");if(Date.now()-(Number(state.lastHeartbeat)||0)>120000){state.running=false;await putDemoState(env,state);throw new Error("Heartbeat Safari просрочен: новые входы остановлены.");}
- await manageDemoPositions(c,env);state=await demoState(env);if(!state.running)throw new Error("Риск-менеджер остановил новые входы.");
+ await manageDemoPositions(c,env);state=await demoState(env);if(!state.running)throw new Error("Риск-менеджер остановил новые входы: "+String(state.pauseReason||"проверка риска не пройдена"));
  const cooldown=Number(state.cooldowns&&state.cooldowns[b.symbol]||0);if(cooldown&&Date.now()-cooldown<1800000)throw new Error("После закрытия позиции действует защитная пауза 30 минут.");
  let accountInfo=await bybitDemoPrivateGet(c,"/v5/account/info",{});if((accountInfo.marginMode||accountInfo.margin_mode)!=="ISOLATED_MARGIN")throw new Error("Режим Isolated Margin изменён. Новые входы заблокированы.");
  await verifyDemoOneWay(c,b.symbol);
