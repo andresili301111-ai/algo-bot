@@ -327,8 +327,11 @@ async function manageDemoPositions(c,env){
   return actions;
  }
  const openBySymbol=new Map(snapshot.positions.map(p=>[p.symbol,p]));
- state.cooldowns=state.cooldowns||{};
- for(const symbol of symbols)if(!openBySymbol.has(symbol)){delete owned[symbol];state.cooldowns[symbol]=Date.now();}
+ state.cooldowns=state.cooldowns||{};state.stopLossEvents=Array.isArray(state.stopLossEvents)?state.stopLossEvents.filter(ts=>Number(ts)>Date.now()-86400000):[];
+ for(const symbol of symbols)if(!openBySymbol.has(symbol)){
+  delete owned[symbol];state.cooldowns[symbol]=Date.now();state.stopLossEvents.push(Date.now());
+ }
+ if(state.stopLossEvents.length>=3)state.globalCooldownUntil=Date.now()+43200000;
  state.botPositions=owned;
  if(dayPnl<=-snapshot.equity*DR.day){
   state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="daily_loss_limit";await putDemoState(env,state);
@@ -374,6 +377,7 @@ async function demoExecute(c,env,b){
  if(!DEMO_SYMBOLS.includes(b.symbol)||!["long","short"].includes(b.side)||!Number.isFinite(Number(b.candleStart)))throw new Error("Некорректный сигнал.");
  let state=await demoState(env);if(!state.running)throw new Error("Торговый движок остановлен.");if(Date.now()-(Number(state.lastHeartbeat)||0)>120000){state.running=false;await putDemoState(env,state);throw new Error("Heartbeat Safari просрочен: новые входы остановлены.");}
  await manageDemoPositions(c,env);state=await demoState(env);if(!state.running)throw new Error("Риск-менеджер остановил новые входы: "+String(state.pauseReason||"проверка риска не пройдена"));
+ if(Number(state.globalCooldownUntil)>Date.now())throw new Error("Stoploss Guard: три незапланированных закрытия за 24 часа. Торговля приостановлена на 12 часов.");
  const cooldown=Number(state.cooldowns&&state.cooldowns[b.symbol]||0);if(cooldown&&Date.now()-cooldown<1800000)throw new Error("После закрытия позиции действует защитная пауза 30 минут.");
  let accountInfo=await bybitDemoPrivateGet(c,"/v5/account/info",{});if((accountInfo.marginMode||accountInfo.margin_mode)!=="ISOLATED_MARGIN")throw new Error("Режим Isolated Margin изменён. Новые входы заблокированы.");
  await verifyDemoOneWay(c,b.symbol);
@@ -402,11 +406,11 @@ async function demoTradingRoute(req,env,url){
  if(!await valid(req,env))return secureJson({error:"Authentication required"},401);
  if(req.method!=="GET"&&req.headers.get("Origin")!==url.origin)return secureJson({error:"Same-origin request required"},403);
  try{
-  if(url.pathname==="/demo/status"&&req.method==="GET"){let s=await demoState(env);return secureJson({ok:true,environment:"BYBIT_DEMO",running:s.running===true,lastHeartbeat:s.lastHeartbeat||null,startedAt:s.startedAt||null});}
+  if(url.pathname==="/demo/status"&&req.method==="GET"){let s=await demoState(env);return secureJson({ok:true,environment:"BYBIT_DEMO",running:s.running===true,lastHeartbeat:s.lastHeartbeat||null,startedAt:s.startedAt||null,globalCooldownUntil:s.globalCooldownUntil||null});}
   if(req.method!=="POST")return secureJson({error:"Method not allowed"},405);
   if(url.pathname==="/demo/pause"){let s=await demoState(env);s.running=false;s.pausedAt=new Date().toISOString();await putDemoState(env,s);return secureJson({ok:true,running:false,message:"Новые входы остановлены; биржевые защитные стопы сохранены."});}
   let c=await getDemoCredentials(env);
-  if(url.pathname==="/demo/start"){let preflight=await demoPreflight(c),s=await demoState(env);s.running=true;s.lastHeartbeat=Date.now();s.startedAt=new Date().toISOString();s.preflight=preflight;await putDemoState(env,s);return secureJson({ok:true,running:true,environment:"BYBIT_DEMO",risk:DR,preflight});}
+  if(url.pathname==="/demo/start"){let preflight=await demoPreflight(c),s=await demoState(env);if(Number(s.globalCooldownUntil)>Date.now())throw new Error("Stoploss Guard: торговля приостановлена на 12 часов после трёх незапланированных закрытий.");s.running=true;s.lastHeartbeat=Date.now();s.startedAt=new Date().toISOString();s.preflight=preflight;await putDemoState(env,s);return secureJson({ok:true,running:true,environment:"BYBIT_DEMO",risk:DR,preflight});}
   if(url.pathname==="/demo/heartbeat"){let s=await demoState(env);if(!s.running)return secureJson({error:"Движок остановлен."},409);s.lastHeartbeat=Date.now();await putDemoState(env,s);const managed=await manageDemoPositions(c,env);s=await demoState(env);if(s.running){s.lastHeartbeat=Date.now();await putDemoState(env,s);}return secureJson({ok:true,running:s.running===true,lastHeartbeat:s.lastHeartbeat,managed});}
   if(url.pathname==="/demo/tick"){let b;try{b=await req.json();}catch{return secureJson({error:"Некорректный JSON."},400);}return secureJson(await demoExecute(c,env,b));}
   return secureJson({error:"Not found"},404);
