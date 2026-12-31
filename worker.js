@@ -92,6 +92,58 @@ async function bybitDemoRequest(apiKey,apiSecret,path){
  }
  throw new Error("Bybit Demo не принял запрос после повторной синхронизации времени.");
 }
+
+function encodeBybitQuery(params){
+ return Object.entries(params).filter(([,v])=>v!==undefined&&v!==null&&v!=="")
+  .sort(([a],[b])=>a.localeCompare(b))
+  .map(([k,v])=>encodeURIComponent(k)+"="+encodeURIComponent(String(v))).join("&");
+}
+async function bybitDemoPrivateGet(credentials,path,params={}){
+ if(!/^\\/v5\\/(account|position)\\/[a-z0-9/-]+$/.test(path))throw new Error("Недопустимый приватный endpoint.");
+ const query=encodeBybitQuery(params), recvWindow="10000";
+ for(let attempt=0;attempt<2;attempt++){
+  const timestamp=String(Math.trunc(await bybitDemoServerTime()));
+  const signature=await bybitSignature(credentials.apiSecret,timestamp+credentials.apiKey+recvWindow+query);
+  const headers={"X-BAPI-API-KEY":credentials.apiKey,"X-BAPI-TIMESTAMP":timestamp,"X-BAPI-RECV-WINDOW":recvWindow,"X-BAPI-SIGN":signature,"X-BAPI-SIGN-TYPE":"2","Accept":"application/json"};
+  let response;
+  try{response=await fetch("https://api-demo.bybit.com"+path+(query?"?"+query:""),{method:"GET",cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(12000),headers});}
+  catch(error){throw new Error(error&&error.name==="TimeoutError"?"Bybit Demo не ответил за 12 секунд.":"Сетевая ошибка Bybit Demo: "+String(error&&error.message||error));}
+  let data;try{data=await response.json()}catch{throw new Error("Bybit Demo вернул некорректный JSON (HTTP "+response.status+").");}
+  if(!response.ok)throw new Error("Bybit Demo HTTP "+response.status+": "+String(data&&data.retMsg||"ошибка"));
+  const code=Number(data&&data.retCode);
+  if(code===0)return data.result||{};
+  if(code===10002&&attempt===0)continue;
+  if(code===10004)throw new Error("Bybit Demo отклонил подпись (10004). Перепроверьте пару API Key/Secret.");
+  if(code===10003)throw new Error("API Key не распознан в Bybit Demo (10003).");
+  if(code===10005)throw new Error("Недостаточно разрешений API (10005). Нужен доступ к чтению аккаунта и позиций.");
+  if(code===10006)throw new Error("Лимит запросов Bybit исчерпан (10006). Подождите и повторите.");
+  throw new Error("Bybit Demo API code "+(Number.isFinite(code)?code:"unknown")+": "+String(data&&data.retMsg||"ошибка"));
+ }
+ throw new Error("Bybit Demo не принял запрос после синхронизации времени.");
+}
+async function demoAccountRoute(request,env,url){
+ if(!await valid(request,env))return secureJson({error:"Authentication required"},401);
+ if(request.method!=="GET")return secureJson({error:"Method not allowed"},405);
+ const saved=await env.DEMO_CREDENTIALS.get("bybit-demo");
+ if(!saved)return secureJson({error:"Сначала подключите Bybit Demo API Key."},409);
+ let credentials;
+ try{credentials=await decryptCredentials(env,saved);}catch{return secureJson({error:"Не удалось расшифровать сохранённые ключи."},503);}
+ if(!credentials||credentials.market!=="linear"||credentials.product!=="USDT_PERPETUAL")return secureJson({error:"Неверная конфигурация аккаунта. Разрешён только USDT Perpetual Demo."},409);
+ try{
+  if(url.pathname==="/demo/account"){
+   const result=await bybitDemoPrivateGet(credentials,"/v5/account/wallet-balance",{accountType:"UNIFIED",coin:"USDT"});
+   const account=(result.list||[])[0]||{};
+   const coin=(account.coin||[]).find(x=>x.coin==="USDT")||{};
+   return secureJson({ok:true,environment:"BYBIT_DEMO",accountType:account.accountType||"UNIFIED",totalEquity:account.totalEquity??null,totalAvailableBalance:account.totalAvailableBalance??null,totalInitialMargin:account.totalInitialMargin??null,totalMaintenanceMargin:account.totalMaintenanceMargin??null,usdtWalletBalance:coin.walletBalance??null,usdtAvailableToWithdraw:coin.availableToWithdraw??null});
+  }
+  if(url.pathname==="/demo/positions"){
+   const result=await bybitDemoPrivateGet(credentials,"/v5/position/list",{category:"linear",settleCoin:"USDT"});
+   const positions=(result.list||[]).filter(p=>Number(p.size)>0).map(p=>({symbol:p.symbol,side:p.side,size:p.size,avgPrice:p.avgPrice,markPrice:p.markPrice,leverage:p.leverage,liqPrice:p.liqPrice,unrealisedPnl:p.unrealisedPnl,positionIM:p.positionIM,positionMM:p.positionMM,positionIdx:p.positionIdx}));
+   return secureJson({ok:true,environment:"BYBIT_DEMO",positions});
+  }
+  return secureJson({error:"Not found"},404);
+ }catch(error){return secureJson({error:String(error&&error.message||"Не удалось получить данные Bybit Demo.")},502);}
+}
 async function credentialsRoute(request,env,url){
  if(!await valid(request,env))return secureJson({error:"Authentication required"},401);
  if(request.method!=="GET"&&request.headers.get("Origin")!==url.origin)return secureJson({error:"Same-origin request required"},403);
@@ -168,6 +220,7 @@ export default {
   if(url.pathname==='/auth/login'&&request.method==='POST'){if(request.headers.get('Origin')!==url.origin)return secureJson({error:'Forbidden'},403);if(!env.APP_ACCESS_PASSWORD||!env.APP_SESSION_SECRET)return secureJson({error:'Authentication unavailable'},503);let b;try{b=await request.json()}catch{return secureJson({error:'Invalid request'},400)}const s=typeof b.password==='string'?b.password:'';if(s.length>256)return secureJson({error:'Invalid credentials'},401);const a=new Uint8Array(await crypto.subtle.digest('SHA-256',enc(s))),z=new Uint8Array(await crypto.subtle.digest('SHA-256',enc(env.APP_ACCESS_PASSWORD)));let d=0;for(let i=0;i<a.length;i++)d|=a[i]^z[i];if(d)return secureJson({error:'Invalid credentials'},401);const age=604800,t=await issue(env,Math.floor(Date.now()/1000)+age);return secureJson({ok:true},200,{'set-cookie':'site_session='+t+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+age})}
   if(url.pathname==='/auth/logout'&&request.method==='POST'){if(request.headers.get('Origin')!==url.origin)return secureJson({error:'Forbidden'},403);return secureJson({ok:true},200,{'set-cookie':'site_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'})}
   if(url.pathname==='/auth/session')return secureJson({authenticated:await valid(request,env)});
+  if(url.pathname==="/demo/account"||url.pathname==="/demo/positions")return demoAccountRoute(request,env,url);
   if(url.pathname.startsWith("/credentials/"))return credentialsRoute(request,env,url);
   if(url.pathname==="/health")return Response.json({ok:true,service:"algo-bot-site",backendConfigured:Boolean(env.BOT_API_URL)});
   if(url.pathname.startsWith("/api/v1/")){
