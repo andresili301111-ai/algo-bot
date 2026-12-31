@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createHmac } = require("node:crypto");
+const { createHmac, generateKeyPairSync, verify: verifySignature } = require("node:crypto");
 
 const source = fs.readFileSync(path.join(__dirname, "../worker.js"), "utf8");
 const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString("base64");
@@ -13,6 +13,8 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
   const apiSecret = "DemoSecret987654321";
   let bybitCode = 0;
   let bybitResult = null;
+  let signatureMode = "HMAC";
+  let rsaPublicKey = null;
   let signedRequestChecked = false;
   const values = new Map();
   const env = {
@@ -36,14 +38,17 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
       const timestamp = headers.get("X-BAPI-TIMESTAMP");
       const recvWindow = headers.get("X-BAPI-RECV-WINDOW");
-      const signature = createHmac("sha256", apiSecret)
-        .update(timestamp + apiKey + recvWindow)
-        .digest("hex");
+      const signedPayload = timestamp + apiKey + recvWindow;
+      const signature = headers.get("X-BAPI-SIGN");
       assert.equal(headers.get("X-BAPI-API-KEY"), apiKey);
       assert.equal(recvWindow, "10000");
       assert.equal(headers.get("X-BAPI-SIGN-TYPE"), "2");
-      assert.equal(headers.get("X-BAPI-SIGN"), signature);
-      assert.equal(signature.length, 64);
+      if (signatureMode === "HMAC") {
+        assert.equal(signature, createHmac("sha256", apiSecret).update(signedPayload).digest("hex"));
+        assert.equal(signature.length, 64);
+      } else {
+        assert.equal(verifySignature("RSA-SHA256", Buffer.from(signedPayload), rsaPublicKey, Buffer.from(signature, "base64")), true);
+      }
       signedRequestChecked = true;
       return Response.json(bybitCode === 0
         ? { retCode: 0, result: bybitResult || { readOnly: 0, permissions: {
@@ -114,9 +119,32 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     assert.match(rejectedBody.error, /10004/);
     assert.equal(values.has("bybit-demo"), false);
 
+    bybitCode = 0;
+    const rsaKeys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    rsaPublicKey = rsaKeys.publicKey;
+    signatureMode = "RSA";
+    for (const rsaPem of [
+      rsaKeys.privateKey.export({ type: "pkcs8", format: "pem" }),
+      rsaKeys.privateKey.export({ type: "pkcs1", format: "pem" })
+    ]) {
+      const rsaSave = await worker.fetch(new Request("https://bot.example/credentials/save", {
+        method: "POST",
+        headers: { Origin: "https://bot.example", Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ apiKey, apiSecret: rsaPem })
+      }), env);
+      assert.equal(rsaSave.status, 200, await rsaSave.clone().text());
+      assert.equal(signedRequestChecked, true);
+      const rsaRemove = await worker.fetch(new Request("https://bot.example/credentials/remove", {
+        method: "DELETE",
+        headers: { Origin: "https://bot.example", Cookie: cookie }
+      }), env);
+      assert.equal(rsaRemove.status, 200);
+      assert.equal(values.has("bybit-demo"), false);
+    }
+
     const unauthorized = await worker.fetch(new Request("https://bot.example/credentials/status"), env);
     assert.equal(unauthorized.status, 401);
-    console.log("credentials worker OK: HMAC signature, server-time sync, Demo endpoint, encrypted KV, status, removal and 10004 diagnostics");
+    console.log("credentials worker OK: HMAC/RSA signatures, server-time sync, Demo endpoint, encrypted KV, permissions, status, removal and 10004 diagnostics");
   } finally {
     global.fetch = originalFetch;
   }
