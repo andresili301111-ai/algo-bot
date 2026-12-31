@@ -101,34 +101,26 @@
     }
   });
 
-  async function engineRequest(path, method = "GET", body) {
-    const response = await fetch("/api/v1/" + path, {
-      method,
-      cache: "no-store",
-      headers: body === undefined ? {} : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body)
+  async function demoRequest(path) {
+    const response = await fetch("/demo/" + path, {
+      method: "GET", cache: "no-store", credentials: "same-origin",
+      headers: { "Accept": "application/json" },
+      signal: AbortSignal.timeout(15000)
     });
     const raw = await response.text();
     let data;
-    try { data = raw ? JSON.parse(raw) : {}; } catch { data = { detail: raw }; }
-    if (!response.ok) {
-      const message = data.error || data.detail || data.message || ("HTTP " + response.status);
-      if (response.status === 503 && /not connected/i.test(String(message))) {
-        throw new Error("Торговый движок не подключён к сайту (BOT_API_URL не настроен).");
-      }
-      if (response.status === 401) throw new Error("Торговый движок отклонил запрос: требуется настроить авторизацию API.");
-      throw new Error(String(message));
-    }
+    try { data = raw ? JSON.parse(raw) : {}; } catch { data = { error: raw }; }
+    if (!response.ok) throw new Error(data.error || ("HTTP " + response.status));
     return data;
   }
 
   async function refreshEngineState() {
     if (!engineState) return;
     try {
-      const config = await engineRequest("show_config");
-      engineState.textContent = "Движок подключён · состояние: " + (config.state || "неизвестно") +
-        " · режим: " + (config.trading_mode || "неизвестен") +
-        " · Demo: " + (config.demo_trading ? "да" : "не подтверждён");
+      const account = await demoRequest("account");
+      engineState.textContent = "Bybit Demo подключён · USDT equity: " +
+        (account.totalEquity ?? "н/д") + " · доступно: " +
+        (account.totalAvailableBalance ?? "н/д") + " USDT";
     } catch (error) {
       engineState.textContent = error.message;
     }
@@ -137,21 +129,20 @@
   async function runEngineButton(button) {
     const action = button.dataset.engineAction;
     const view = button.dataset.engineView;
-    if (action === "panic" && !confirm("Поставить бота на паузу и отправить команду закрытия всех открытых позиций по рынку?")) return;
     button.disabled = true;
     try {
-      if (action === "start") show(await engineRequest("start", "POST"));
-      else if (action === "pause") show(await engineRequest("pause", "POST"));
-      else if (action === "panic") {
-        let pauseResult, exitResult, pauseError, exitError;
-        try { pauseResult = await engineRequest("pause", "POST"); } catch (error) { pauseError = error.message; }
-        try { exitResult = await engineRequest("forceexit", "POST", { tradeid: "all", ordertype: "market" }); } catch (error) { exitError = error.message; }
-        show({ pause: pauseError || pauseResult, force_exit: exitError || exitResult,
-          reminder: "Проверьте фактические позиции в Bybit Demo." });
-      } else if (view) show(await engineRequest(view));
+      if (action === "start" || action === "pause" || action === "panic") {
+        show("Размещение и управление ордерами пока не подключено. Торговый запуск заблокирован; запросы к Freqtrade отключены.");
+      } else if (view === "balance") {
+        show(await demoRequest("account"));
+      } else if (view === "status") {
+        show(await demoRequest("positions"));
+      } else if (view) {
+        show("Этот раздел пока не подключён.");
+      }
       await refreshEngineState();
     } catch (error) {
-      show("Не удалось выполнить запрос: " + error.message);
+      show("Не удалось получить данные Bybit Demo: " + error.message);
       await refreshEngineState();
     } finally {
       button.disabled = false;
