@@ -40,6 +40,32 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     if (url.pathname === "/v5/market/time") {
       return Response.json({ retCode: 0, time: Date.now() });
     }
+    if (url.pathname === "/v5/account/wallet-balance") {
+      const headers = new Headers(init.headers || {});
+      const query = url.search.slice(1);
+      const payload = headers.get("X-BAPI-TIMESTAMP") + apiKey + headers.get("X-BAPI-RECV-WINDOW") + query;
+      assert.equal(headers.get("X-BAPI-SIGN"), createHmac("sha256", apiSecret).update(payload).digest("hex"));
+      assert.equal(url.searchParams.get("accountType"), "UNIFIED");
+      assert.equal(url.searchParams.get("coin"), "USDT");
+      return Response.json({ retCode: 0, result: { list: [{
+        accountType: "UNIFIED", totalEquity: "1250.50", totalAvailableBalance: "1000.25",
+        totalInitialMargin: "100.00", totalMaintenanceMargin: "10.00",
+        coin: [{ coin: "USDT", walletBalance: "1250.50", availableToWithdraw: "1000.25" }]
+      }] } });
+    }
+    if (url.pathname === "/v5/position/list") {
+      const headers = new Headers(init.headers || {});
+      const query = url.search.slice(1);
+      const payload = headers.get("X-BAPI-TIMESTAMP") + apiKey + headers.get("X-BAPI-RECV-WINDOW") + query;
+      assert.equal(headers.get("X-BAPI-SIGN"), createHmac("sha256", apiSecret).update(payload).digest("hex"));
+      assert.equal(url.searchParams.get("category"), "linear");
+      assert.equal(url.searchParams.get("settleCoin"), "USDT");
+      return Response.json({ retCode: 0, result: { list: [
+        { symbol: "BTCUSDT", side: "Buy", size: "0.01", avgPrice: "90000", markPrice: "90100",
+          leverage: "100", liqPrice: "89100", unrealisedPnl: "1.00", positionIM: "9", positionMM: "0.1", positionIdx: 0 },
+        { symbol: "ETHUSDT", side: "Sell", size: "0", avgPrice: "0" }
+      ] } });
+    }
     if (url.pathname === "/v5/user/query-api") {
       const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
       const timestamp = headers.get("X-BAPI-TIMESTAMP");
@@ -92,6 +118,26 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     assert.equal(statusBody.configured, true);
     assert.equal(statusBody.engineConfigured, false, "credentials must not imply a deployed trading engine");
     assert(!JSON.stringify(statusBody).includes(apiSecret), "status must never return API secret");
+    const accountResponse = await worker.fetch(new Request("https://bot.example/demo/account", {
+      headers: { Cookie: cookie }
+    }), env);
+    const accountBody = await accountResponse.json();
+    assert.equal(accountResponse.status, 200, JSON.stringify(accountBody));
+    assert.equal(accountBody.environment, "BYBIT_DEMO");
+    assert.equal(accountBody.totalEquity, "1250.50");
+    assert.equal(accountBody.totalAvailableBalance, "1000.25");
+    assert(!JSON.stringify(accountBody).includes(apiSecret), "account response must never expose API secret");
+
+    const positionsResponse = await worker.fetch(new Request("https://bot.example/demo/positions", {
+      headers: { Cookie: cookie }
+    }), env);
+    const positionsBody = await positionsResponse.json();
+    assert.equal(positionsResponse.status, 200, JSON.stringify(positionsBody));
+    assert.equal(positionsBody.environment, "BYBIT_DEMO");
+    assert.equal(positionsBody.positions.length, 1, "zero-sized positions must be filtered");
+    assert.equal(positionsBody.positions[0].symbol, "BTCUSDT");
+    assert(!JSON.stringify(positionsBody).includes(apiSecret), "positions response must never expose API secret");
+
 
     const remove = await worker.fetch(new Request("https://bot.example/credentials/remove", {
       method: "DELETE",
@@ -173,7 +219,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
 
     const unauthorized = await worker.fetch(new Request("https://bot.example/credentials/status"), env);
     assert.equal(unauthorized.status, 401);
-    console.log("credentials worker OK: HMAC/RSA signatures, server-time sync, Demo endpoint, encrypted KV, arbitrary permission scopes, read-only keys, futures eligibility, status, removal and 10004 diagnostics");
+    console.log("credentials worker OK: HMAC/RSA signatures, server-time sync, encrypted KV, Demo account/positions signed GET, arbitrary permission scopes, read-only keys, futures eligibility, status, removal and 10004 diagnostics");
   } finally {
     global.fetch = originalFetch;
   }
