@@ -331,7 +331,7 @@ async function manageDemoPositions(c,env){
  for(const symbol of symbols)if(!openBySymbol.has(symbol)){
   delete owned[symbol];state.cooldowns[symbol]=Date.now();state.stopLossEvents.push(Date.now());
  }
- if(state.stopLossEvents.length>=3)state.globalCooldownUntil=Date.now()+43200000;
+ if(state.stopLossEvents.length>=3){state.globalCooldownUntil=Date.now()+43200000;state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="stoploss_guard_12h";}
  state.botPositions=owned;
  if(dayPnl<=-snapshot.equity*DR.day){
   state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="daily_loss_limit";await putDemoState(env,state);
