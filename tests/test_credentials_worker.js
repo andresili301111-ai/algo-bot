@@ -84,7 +84,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       return Response.json({ retCode: 0, result: { list: [
         { symbol: "BTCUSDT", side: "Buy", size: "0.01", avgPrice: "90000", markPrice: "90100",
           leverage: "100", liqPrice: "89100", unrealisedPnl: "1.00", positionIM: "9", positionMM: "0.1", positionIdx: 0 },
-        { symbol: "ETHUSDT", side: "Sell", size: "0", avgPrice: "0" }
+        { symbol: "ETHUSDT", side: "Sell", size: "0", avgPrice: "0", positionIdx: 0 }
       ] } });
     }
     if (url.pathname === "/v5/user/query-api") {
