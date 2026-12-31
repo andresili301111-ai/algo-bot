@@ -211,6 +211,11 @@ async function ensureDemoStop(c,env,symbol,side,stopLoss,orderLinkId){
   throw new Error("Не удалось подтвердить позицию после ордера. Движок остановлен.");
  }
  const stopMatches=value=>Number.isFinite(Number(value))&&Math.abs(Number(value)-Number(stopLoss))<=Math.max(1e-8,Math.abs(Number(stopLoss))*1e-8);
+ if(!Number.isFinite(Number(position.leverage))||Math.abs(Number(position.leverage)-DR.lev)>1e-9){
+  const state=await demoState(env);state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);
+  try{await bybitDemoPrivatePost(c,"/v5/order/create",{category:"linear",symbol,side:side==="long"?"Sell":"Buy",orderType:"Market",qty:String(position.size),positionIdx:0,reduceOnly:true,orderLinkId:("lv"+symbol+Date.now().toString(36)).slice(0,36)});throw new Error("Биржа не подтвердила плечо 100x. Отправлено reduce-only закрытие; движок остановлен.");}
+  catch(e){if(String(e.message||e).includes("Отправлено reduce-only"))throw e;throw new Error("КРИТИЧЕСКИ: плечо позиции не равно 100x, а reduce-only закрытие отклонено: "+String(e.message||e));}
+ }
  if(stopMatches(position.stopLoss))return true;
  try{
   await bybitDemoPrivatePost(c,"/v5/position/trading-stop",{category:"linear",symbol,positionIdx:0,tpslMode:"Full",stopLoss,slTriggerBy:"MarkPrice"});
@@ -227,6 +232,7 @@ async function ensureDemoStop(c,env,symbol,side,stopLoss,orderLinkId){
 async function demoExecute(c,env,b){
  if(!DEMO_SYMBOLS.includes(b.symbol)||!["long","short"].includes(b.side)||!Number.isFinite(Number(b.candleStart)))throw new Error("Некорректный сигнал.");
  let state=await demoState(env);if(!state.running)throw new Error("Торговый движок остановлен.");if(Date.now()-(Number(state.lastHeartbeat)||0)>120000){state.running=false;await putDemoState(env,state);throw new Error("Heartbeat Safari просрочен: новые входы остановлены.");}
+ let accountInfo=await bybitDemoPrivateGet(c,"/v5/account/info",{});if((accountInfo.marginMode||accountInfo.margin_mode)!=="ISOLATED_MARGIN")throw new Error("Режим Isolated Margin изменён. Новые входы заблокированы.");
  let m=await demoMarket(b.symbol);if(m.m.time!==Number(b.candleStart)||!(b.side==="long"?m.long:m.short))throw new Error("Серверная перепроверка не подтвердила актуальный сигнал.");
  let s=await demoSnapshot(c),day=await demoDayPnl(c,s.positions);if(day<=-s.equity*DR.day)throw new Error("Достигнут дневной лимит убытка 2%.");
  if(s.positions.length>=DR.maxPos)throw new Error("Уже открыты две позиции.");if(s.positions.some(p=>p.symbol===b.symbol))throw new Error("По инструменту уже есть позиция.");if(s.positions.some(p=>Number(p.positionIdx)!==0))throw new Error("Обнаружен Hedge Mode.");
