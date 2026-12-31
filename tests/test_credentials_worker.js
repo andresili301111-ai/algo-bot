@@ -28,6 +28,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     { symbol: "ETHUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 }
   ];
   let orderRows = [];
+  let closedPnlRows = [];
   let lastOrderBody = null;
   const orderBodies = [];
   let marketMarkPrice = "102.02";
@@ -139,7 +140,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       return Response.json({ retCode: 0, result: { list: positionRows } });
     }
     if (url.pathname === "/v5/position/closed-pnl") {
-      return Response.json({ retCode: 0, result: { list: [], nextPageCursor: "" } });
+      return Response.json({ retCode: 0, result: { list: closedPnlRows, nextPageCursor: "" } });
     }
     if (url.pathname === "/v5/order/realtime") {
       return Response.json({ retCode: 0, result: { list: orderRows.filter(row => row.orderLinkId === url.searchParams.get("orderLinkId")) } });
@@ -303,10 +304,64 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     assert.equal(lastOrderBody.reduceOnly, true, "position exits must be reduce-only");
     assert.equal(lastOrderBody.orderType, "Market");
     assert.equal(positionRows[0].size, "0");
+    // A profitable external close must not be counted as a stop-loss event.
+    let stateForGuard = JSON.parse(values.get("engine-state"));
+    stateForGuard.botPositions = { BTCUSDT: { side: "long", createdTime: Date.now() - 60000 } };
+    values.set("engine-state", JSON.stringify(stateForGuard));
+    closedPnlRows = [{ closedPnl: "12.00" }];
+    const idleProfitHeartbeat = await worker.fetch(new Request("https://bot.example/demo/heartbeat", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    assert.equal(idleProfitHeartbeat.status, 200, await idleProfitHeartbeat.clone().text());
+    assert.equal((await idleProfitHeartbeat.json()).running, true);
+    assert.equal(JSON.parse(values.get("engine-state")).stopLossEvents?.length || 0, 0);
+
+    // A verified losing close increments the loss guard, but does not stop after one loss.
+    stateForGuard = JSON.parse(values.get("engine-state"));
+    stateForGuard.botPositions = { BTCUSDT: { side: "long", createdTime: Date.now() - 60000 } };
+    values.set("engine-state", JSON.stringify(stateForGuard));
+    closedPnlRows = [{ closedPnl: "-1.00" }];
+    const oneLossHeartbeat = await worker.fetch(new Request("https://bot.example/demo/heartbeat", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    assert.equal(oneLossHeartbeat.status, 200, await oneLossHeartbeat.clone().text());
+    assert.equal((await oneLossHeartbeat.json()).running, true);
+    assert.equal(JSON.parse(values.get("engine-state")).stopLossEvents.length, 1);
+
+    // Daily loss must stop entries even when no bot-owned position remains open.
+    closedPnlRows = [{ closedPnl: "-30.00" }];
+    const idleLossHeartbeat = await worker.fetch(new Request("https://bot.example/demo/heartbeat", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    assert.equal(idleLossHeartbeat.status, 200, await idleLossHeartbeat.clone().text());
+    assert.equal((await idleLossHeartbeat.json()).running, false);
+    assert.equal(JSON.parse(values.get("engine-state")).pauseReason, "daily_loss_limit");
+
+    // Invalid open-position PnL must fail closed even when that position is not bot-owned.
+    stateForGuard = JSON.parse(values.get("engine-state"));
+    stateForGuard.running = true;
+    stateForGuard.lastHeartbeat = Date.now();
+    values.set("engine-state", JSON.stringify(stateForGuard));
+    closedPnlRows = [];
+    positionRows = [{
+      symbol: "ETHUSDT", side: "Buy", size: "0.01", avgPrice: "100", markPrice: "99",
+      leverage: "100", positionIdx: 0, positionIM: "1", unrealisedPnl: "not-a-number"
+    }];
+    const invalidPnlHeartbeat = await worker.fetch(new Request("https://bot.example/demo/heartbeat", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    assert.equal(invalidPnlHeartbeat.status, 200, await invalidPnlHeartbeat.clone().text());
+    assert.equal((await invalidPnlHeartbeat.json()).running, false);
+    assert.match(JSON.parse(values.get("engine-state")).pauseReason, /daily_pnl_unavailable/);
+    positionRows = [
+      { symbol: "BTCUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 },
+      { symbol: "ETHUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 }
+    ];
+
     const engineStatus = await worker.fetch(new Request("https://bot.example/demo/status", {
       headers: { Cookie: cookie }
     }), env);
-    assert.equal((await engineStatus.json()).running, true);
+    assert.equal((await engineStatus.json()).running, false);
     const pauseResponse = await worker.fetch(new Request("https://bot.example/demo/pause", {
       method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
     }), env);
