@@ -1,5 +1,5 @@
 name: CI
-# Run credential-auth regression coverage on fix branches.
+# Run HMAC and RSA credential-auth regression coverage on fix branches.
 
 on:
   push:
