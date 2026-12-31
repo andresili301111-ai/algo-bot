@@ -124,7 +124,11 @@
       engineState.textContent = "Bybit Demo · USDT equity: " +
         (account.totalEquity ?? "н/д") + " · доступно: " +
         (account.totalAvailableBalance ?? "н/д") + " USDT · " +
-        (engine.running ? "ТОРГОВЛЯ ЗАПУЩЕНА" : "ПАУЗА");
+        (engine.running
+          ? (window.isTradingEnabled && window.isTradingEnabled()
+            ? "ТОРГОВЛЯ ЗАПУЩЕНА"
+            : "Нажмите «Запустить», чтобы возобновить цикл в этой вкладке")
+          : "ПАУЗА");
     } catch (error) {
       engineState.textContent = error.message;
     }
