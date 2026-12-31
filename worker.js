@@ -47,7 +47,7 @@ async function bybitDemoServerTime(){
  return serverTime;
 }
 async function bybitDemoRequest(apiKey,apiSecret,path){
- if(!/^\\/v5\\/[a-z0-9\\/-]+$/.test(path))throw new Error("Недопустимый путь Bybit API.");
+ if(!/^\/v5\/[a-z0-9\/-]+$/.test(path))throw new Error("Недопустимый путь Bybit API.");
  const recvWindow="10000";
  for(let attempt=0;attempt<2;attempt++){
   const timestamp=String(Math.trunc(await bybitDemoServerTime()));
