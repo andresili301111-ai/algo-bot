@@ -132,6 +132,7 @@ async function bybitDemoPrivatePost(c,path,body){
   let d;try{d=await res.json();}catch{throw new Error("Некорректный ответ Bybit Demo.");}
   if(!res.ok)throw new Error("Bybit Demo HTTP "+res.status+": "+String(d.retMsg||"ошибка"));
   if(Number(d.retCode)===0)return d.result||{};
+  if(Number(d.retCode)===110043&&path==="/v5/position/set-leverage")return d.result||{};
   if(Number(d.retCode)===10002&&i===0)continue;
   throw new Error("Bybit Demo отклонил торговый запрос ("+d.retCode+"): "+String(d.retMsg||"ошибка"));
  }
