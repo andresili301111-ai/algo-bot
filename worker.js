@@ -171,7 +171,12 @@ async function demoMarket(symbol){
 async function demoSnapshot(c){let [w,p]=await Promise.all([bybitDemoPrivateGet(c,"/v5/account/wallet-balance",{accountType:"UNIFIED",coin:"USDT"}),bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",settleCoin:"USDT"})]);let a=(w.list||[])[0]||{},equity=Number(a.totalEquity),available=Number(a.totalAvailableBalance),positions=(p.list||[]).filter(x=>Number(x.size)>0);if(!Number.isFinite(equity)||equity<=0||!Number.isFinite(available)||available<0)throw new Error("Некорректный USDT equity/available balance.");return {equity,available,positions};}
 async function demoDayPnl(c,positions){let d=new Date(),start=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()),x=await bybitDemoPrivateGet(c,"/v5/position/closed-pnl",{category:"linear",startTime:start,endTime:Date.now(),limit:100}),real=(x.list||[]).reduce((s,p)=>s+Number(p.closedPnl||0),0);if(!Number.isFinite(real))throw new Error("Не удалось проверить дневной PnL.");return real+positions.reduce((s,p)=>s+Number(p.unrealisedPnl||0),0);}
 async function demoPreflight(c){
- let info=await bybitDemoPrivateGet(c,"/v5/account/info",{}),mode=info.marginMode||info.margin_mode;if(mode!=="ISOLATED_MARGIN")throw new Error("Нужен Isolated Margin. Бот не меняет режим аккаунта автоматически.");
+ let info=await bybitDemoPrivateGet(c,"/v5/account/info",{}),mode=info.marginMode||info.margin_mode;
+ if(mode!=="ISOLATED_MARGIN"){
+  try{await bybitDemoPrivatePost(c,"/v5/account/set-margin-mode",{setMarginMode:"ISOLATED_MARGIN"});}catch(e){throw new Error("Bybit не разрешил включить Isolated Margin: "+String(e.message||e));}
+  info=await bybitDemoPrivateGet(c,"/v5/account/info",{});mode=info.marginMode||info.margin_mode;
+ }
+ if(mode!=="ISOLATED_MARGIN")throw new Error("Bybit не подтвердил режим Isolated Margin. Запуск заблокирован.");
  let s=await demoSnapshot(c);if(s.positions.some(p=>Number(p.positionIdx)!==0))throw new Error("Обнаружен Hedge Mode. Нужен One-Way Mode (positionIdx=0).");
  for(let symbol of DEMO_SYMBOLS){let z=await demoPublicGet("/v5/market/instruments-info",{category:"linear",symbol}),it=(z.list||[])[0];if(!it||Number(it.leverageFilter&&it.leverageFilter.maxLeverage)<100)throw new Error(symbol+": плечо 100x недоступно.");await bybitDemoPrivatePost(c,"/v5/position/set-leverage",{category:"linear",symbol,buyLeverage:"100",sellLeverage:"100"});}
  return {equity:s.equity,available:s.available,openPositions:s.positions.length};
@@ -202,9 +207,9 @@ async function demoTradingRoute(req,env,url){
  try{
   if(url.pathname==="/demo/status"&&req.method==="GET"){let s=await demoState(env);return secureJson({ok:true,environment:"BYBIT_DEMO",running:s.running===true,lastHeartbeat:s.lastHeartbeat||null,startedAt:s.startedAt||null});}
   if(req.method!=="POST")return secureJson({error:"Method not allowed"},405);
+  if(url.pathname==="/demo/pause"){let s=await demoState(env);s.running=false;s.pausedAt=new Date().toISOString();await putDemoState(env,s);return secureJson({ok:true,running:false,message:"Новые входы остановлены; биржевые защитные стопы сохранены."});}
   let c=await getDemoCredentials(env);
   if(url.pathname==="/demo/start"){let preflight=await demoPreflight(c),s={running:true,lastHeartbeat:Date.now(),startedAt:new Date().toISOString(),preflight};await putDemoState(env,s);return secureJson({ok:true,running:true,environment:"BYBIT_DEMO",risk:DR,preflight});}
-  if(url.pathname==="/demo/pause"){let s=await demoState(env);s.running=false;s.pausedAt=new Date().toISOString();await putDemoState(env,s);return secureJson({ok:true,running:false,message:"Новые входы остановлены; биржевые защитные стопы сохранены."});}
   if(url.pathname==="/demo/heartbeat"){let s=await demoState(env);if(!s.running)return secureJson({error:"Движок остановлен."},409);s.lastHeartbeat=Date.now();await putDemoState(env,s);return secureJson({ok:true,lastHeartbeat:s.lastHeartbeat});}
   if(url.pathname==="/demo/tick"){let b;try{b=await req.json();}catch{return secureJson({error:"Некорректный JSON."},400);}return secureJson(await demoExecute(c,env,b));}
   return secureJson({error:"Not found"},404);
