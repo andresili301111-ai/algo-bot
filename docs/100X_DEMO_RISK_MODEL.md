@@ -1,5 +1,7 @@
 # 100x Bybit Demo risk model
 
+> **Legacy Freqtrade strategy model.** These calculations describe `user_data/strategies/` only. The active Worker uses the independent risk constants and checks in `worker.js`; do not assume the two implementations are identical.
+
 ## Execution contract
 
 This strategy is allowed only when all of the following are true:
