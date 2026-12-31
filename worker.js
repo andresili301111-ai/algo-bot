@@ -200,7 +200,30 @@ async function demoDayPnl(c,positions){
   cursor=x.nextPageCursor||"";if(!cursor)break;
  }
  if(cursor)throw new Error("Слишком много закрытых сделок для полной проверки дневного PnL. Входы заблокированы.");
- return real+positions.reduce((s,p)=>s+(Number(p.unrealisedPnl)||0),0);
+ const unrealised=positions.reduce((sum,p)=>{
+  const value=Number(p.unrealisedPnl);
+  if(!Number.isFinite(value))throw new Error("Не удалось проверить нереализованный PnL открытой позиции. Новые входы остановлены.");
+  return sum+value;
+ },0);
+ return real+unrealised;
+}
+async function demoClosedLoss(c,symbol,since){
+ let cursor="",page=0,loss=false;
+ const startTime=Math.max(Number(since)||0,Date.now()-86400000);
+ do{
+  const params={category:"linear",symbol,startTime,endTime:Date.now(),limit:100};
+  if(cursor)params.cursor=cursor;
+  const result=await bybitDemoPrivateGet(c,"/v5/position/closed-pnl",params);
+  for(const item of result.list||[]){
+   const pnl=Number(item.closedPnl);
+   if(!Number.isFinite(pnl))throw new Error("Bybit вернул некорректный PnL закрытой позиции.");
+   if(pnl<0)loss=true;
+  }
+  cursor=result.nextPageCursor||"";
+  page++;
+ }while(cursor&&page<10);
+ if(cursor)throw new Error("Не удалось полностью проверить историю закрытий за 24 часа.");
+ return loss;
 }
 async function verifyDemoOneWay(c,symbol){
  const r=await bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",symbol});
@@ -316,7 +339,6 @@ async function closeDemoPosition(c,env,position,reason){
 }
 async function manageDemoPositions(c,env){
  let state=await demoState(env),owned=state.botPositions||{},symbols=Object.keys(owned),actions=[],snapshot;
- if(!symbols.length)return actions;
  try{snapshot=await demoSnapshot(c);}
  catch(error){state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="account_snapshot_failed: "+String(error.message||error);await putDemoState(env,state);throw new Error("Данные аккаунта недоступны: торговля остановлена. Биржевые Stop Loss остаются активными. "+String(error.message||error));}
  let dayPnl;
@@ -329,9 +351,18 @@ async function manageDemoPositions(c,env){
  const openBySymbol=new Map(snapshot.positions.map(p=>[p.symbol,p]));
  state.cooldowns=state.cooldowns||{};state.stopLossEvents=Array.isArray(state.stopLossEvents)?state.stopLossEvents.filter(ts=>Number(ts)>Date.now()-86400000):[];
  for(const symbol of symbols)if(!openBySymbol.has(symbol)){
-  delete owned[symbol];state.cooldowns[symbol]=Date.now();state.stopLossEvents.push(Date.now());
+  const owner=owned[symbol];
+  let losingClose=false;
+  try{losingClose=await demoClosedLoss(c,symbol,owner&&owner.createdTime);}
+  catch(error){
+   state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="closed_pnl_verification_failed: "+String(error.message||error);
+   await putDemoState(env,state);
+   throw new Error("Не удалось определить результат закрытой позиции; торговля остановлена. "+String(error.message||error));
+  }
+  delete owned[symbol];state.cooldowns[symbol]=Date.now();
+  if(losingClose)state.stopLossEvents.push(Date.now());
  }
- if(state.stopLossEvents.length>=3){state.globalCooldownUntil=Date.now()+43200000;state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="stoploss_guard_12h";}
+ if(state.stopLossEvents.length>=3){state.globalCooldownUntil=Date.now()+43200000;state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="loss_guard_12h";}
  state.botPositions=owned;
  if(dayPnl<=-snapshot.equity*DR.day){
   state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="daily_loss_limit";await putDemoState(env,state);
@@ -376,7 +407,11 @@ async function manageDemoPositions(c,env){
 async function demoExecute(c,env,b){
  if(!DEMO_SYMBOLS.includes(b.symbol)||!["long","short"].includes(b.side)||!Number.isFinite(Number(b.candleStart)))throw new Error("Некорректный сигнал.");
  let state=await demoState(env);if(!state.running)throw new Error("Торговый движок остановлен.");if(Date.now()-(Number(state.lastHeartbeat)||0)>120000){state.running=false;await putDemoState(env,state);throw new Error("Heartbeat Safari просрочен: новые входы остановлены.");}
- await manageDemoPositions(c,env);state=await demoState(env);if(!state.running)throw new Error("Риск-менеджер остановил новые входы: "+String(state.pauseReason||"проверка риска не пройдена"));
+ try{await manageDemoPositions(c,env);}catch(error){
+  state=await demoState(env);state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="entry_management_failed: "+String(error.message||error);await putDemoState(env,state);
+  throw new Error("Управление позициями завершилось ошибкой; торговля остановлена. "+String(error.message||error));
+ }
+ state=await demoState(env);if(!state.running)throw new Error("Риск-менеджер остановил новые входы: "+String(state.pauseReason||"проверка риска не пройдена"));
  if(Number(state.globalCooldownUntil)>Date.now())throw new Error("Stoploss Guard: три незапланированных закрытия за 24 часа. Торговля приостановлена на 12 часов.");
  const cooldown=Number(state.cooldowns&&state.cooldowns[b.symbol]||0);if(cooldown&&Date.now()-cooldown<1800000)throw new Error("После закрытия позиции действует защитная пауза 30 минут.");
  let accountInfo=await bybitDemoPrivateGet(c,"/v5/account/info",{});if((accountInfo.marginMode||accountInfo.margin_mode)!=="ISOLATED_MARGIN")throw new Error("Режим Isolated Margin изменён. Новые входы заблокированы.");
@@ -396,6 +431,11 @@ async function demoExecute(c,env,b){
  if(Number(lot.maxMktOrderQty)>0&&qtyN>Number(lot.maxMktOrderQty))throw new Error("Расчётный объём превышает максимальный Market Order Qty Bybit.");
  let tick=Number(pf.tickSize),stopN=(b.side==="long"?Math.floor(stop/tick):Math.ceil(stop/tick))*tick,stopLoss=stopN.toFixed(Math.min(12,(String(pf.tickSize).split(".")[1]||"").length)),link=("ab"+b.symbol+(b.side==="long"?"L":"S")+Number(b.candleStart).toString(36)).slice(0,36);
  let old=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link});if((old.list||[]).length){const protectedPosition=await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);try{await recordDemoBotPosition(env,protectedPosition,b.symbol,b.side,link,stopLoss,Number(protectedPosition.positionIM)>0?Number(protectedPosition.positionIM):Number(protectedPosition.positionValue)/DR.lev);}catch(error){await closeDemoPosition(c,env,protectedPosition,"safety_exit");throw new Error("Не удалось сохранить состояние позиции; отправлено безопасное закрытие.");}return {ok:true,duplicate:true,order:(old.list||[])[0].orderId,orderLinkId:link,stopLossVerified:true};}
+ state=await demoState(env);
+ if(!state.running||Date.now()-(Number(state.lastHeartbeat)||0)>120000){
+  state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="execution_gate_closed_before_order";await putDemoState(env,state);
+  throw new Error("Торговля была остановлена до отправки ордера. Новый вход отменён.");
+ }
  let orderBody={category:"linear",symbol:b.symbol,side:b.side==="long"?"Buy":"Sell",orderType:"Market",qty,positionIdx:0,orderLinkId:link,tpslMode:"Full",stopLoss,slTriggerBy:"MarkPrice",slippageToleranceType:"Percent",slippageTolerance:"0.02"};
  let order;try{order=await bybitDemoPrivatePost(c,"/v5/order/create",orderBody);}catch(e){let check=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link}).catch(()=>({list:[]}));if((check.list||[]).length){const protectedPosition=await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);try{await recordDemoBotPosition(env,protectedPosition,b.symbol,b.side,link,stopLoss,Number(protectedPosition.positionIM)>0?Number(protectedPosition.positionIM):Number(protectedPosition.positionValue)/DR.lev);}catch(error){await closeDemoPosition(c,env,protectedPosition,"safety_exit");throw new Error("Не удалось сохранить состояние позиции; отправлено безопасное закрытие.");}return {ok:true,recovered:true,order:(check.list||[])[0].orderId,orderLinkId:link,stopLossVerified:true};}throw e;}
  const protectedPosition=await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);
@@ -411,7 +451,20 @@ async function demoTradingRoute(req,env,url){
   if(url.pathname==="/demo/pause"){let s=await demoState(env);s.running=false;s.pausedAt=new Date().toISOString();await putDemoState(env,s);return secureJson({ok:true,running:false,message:"Новые входы остановлены; биржевые защитные стопы сохранены."});}
   let c=await getDemoCredentials(env);
   if(url.pathname==="/demo/start"){let s=await demoState(env);if(Number(s.globalCooldownUntil)>Date.now())throw new Error("Stoploss Guard: торговля приостановлена на 12 часов после трёх незапланированных закрытий.");let preflight=await demoPreflight(c);s=await demoState(env);s.running=true;s.lastHeartbeat=Date.now();s.startedAt=new Date().toISOString();s.preflight=preflight;await putDemoState(env,s);return secureJson({ok:true,running:true,environment:"BYBIT_DEMO",risk:DR,preflight});}
-  if(url.pathname==="/demo/heartbeat"){let s=await demoState(env);if(!s.running)return secureJson({error:"Движок остановлен."},409);s.lastHeartbeat=Date.now();await putDemoState(env,s);const managed=await manageDemoPositions(c,env);s=await demoState(env);if(s.running){s.lastHeartbeat=Date.now();await putDemoState(env,s);}return secureJson({ok:true,running:s.running===true,lastHeartbeat:s.lastHeartbeat,managed});}
+  if(url.pathname==="/demo/heartbeat"){
+   let s=await demoState(env);
+   if(!s.running)return secureJson({error:"Движок остановлен."},409);
+   s.lastHeartbeat=Date.now();await putDemoState(env,s);
+   let managed;
+   try{managed=await manageDemoPositions(c,env);}
+   catch(error){
+    s=await demoState(env);s.running=false;s.pausedAt=new Date().toISOString();s.pauseReason="heartbeat_management_failed: "+String(error.message||error);await putDemoState(env,s);
+    throw new Error("Heartbeat не прошёл проверку риска; торговля остановлена. "+String(error.message||error));
+   }
+   s=await demoState(env);
+   if(s.running){s.lastHeartbeat=Date.now();await putDemoState(env,s);}
+   return secureJson({ok:true,running:s.running===true,lastHeartbeat:s.lastHeartbeat,managed});
+  }
   if(url.pathname==="/demo/tick"){let b;try{b=await req.json();}catch{return secureJson({error:"Некорректный JSON."},400);}return secureJson(await demoExecute(c,env,b));}
   return secureJson({error:"Not found"},404);
  }catch(e){return secureJson({ok:false,error:String(e&&e.message||"Ошибка торгового движка.")},409);}
