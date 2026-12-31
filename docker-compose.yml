@@ -1,5 +1,6 @@
 services:
   freqtrade:
+    profiles: ["legacy-freqtrade"]
     image: freqtradeorg/freqtrade:2026.10
     restart: unless-stopped
     env_file: .env
@@ -20,6 +21,7 @@ services:
       - --logfile
       - user_data/logs/bot.log
   credentials:
+    profiles: ["legacy-freqtrade"]
     image: freqtradeorg/freqtrade:2026.10
     restart: unless-stopped
     env_file: .env
@@ -29,6 +31,7 @@ services:
     entrypoint: ["python"]
     command: ["/credentials-service/server.py"]
   web:
+    profiles: ["legacy-freqtrade"]
     image: nginx:1.27-alpine
     restart: unless-stopped
     depends_on: [freqtrade, credentials]
