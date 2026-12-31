@@ -12,6 +12,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
   const apiKey = "DemoKey12345";
   const apiSecret = "DemoSecret987654321";
   let bybitCode = 0;
+  let bybitResult = null;
   let signedRequestChecked = false;
   const values = new Map();
   const env = {
@@ -45,7 +46,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       assert.equal(signature.length, 64);
       signedRequestChecked = true;
       return Response.json(bybitCode === 0
-        ? { retCode: 0, result: { readOnly: 0, permissions: {
+        ? { retCode: 0, result: bybitResult || { readOnly: 0, permissions: {
             ContractTrade: ["Order", "Position"], Spot: [], Wallet: []
           } } }
         : { retCode: bybitCode, retMsg: "invalid sign" });
@@ -87,6 +88,20 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     }), env);
     assert.equal(remove.status, 200);
     assert.equal(values.has("bybit-demo"), false);
+
+    bybitResult = { readOnly: 0, permissions: {
+      ContractTrade: ["Order", "Position"], Spot: ["SpotTrade"], Wallet: []
+    } };
+    const unsafePermissions = await worker.fetch(new Request("https://bot.example/credentials/save", {
+      method: "POST",
+      headers: { Origin: "https://bot.example", Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKey, apiSecret })
+    }), env);
+    const unsafeBody = await unsafePermissions.json();
+    assert.equal(unsafePermissions.status, 400);
+    assert.match(unsafeBody.error, /Spot/);
+    assert.equal(values.has("bybit-demo"), false);
+    bybitResult = null;
 
     bybitCode = 10004;
     const rejected = await worker.fetch(new Request("https://bot.example/credentials/save", {
