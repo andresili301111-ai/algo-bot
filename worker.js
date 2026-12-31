@@ -311,32 +311,31 @@ async function closeDemoPosition(c,env,position,reason){
  return {symbol,status:remaining<=0?"closed":remaining<before?"partially_closed":"close_pending",remaining,reason,orderLinkId:link};
 }
 async function manageDemoPositions(c,env){
- let state=await demoState(env),owned=state.botPositions||{},symbols=Object.keys(owned);
- if(!symbols.length)return [];
- let snapshot;
- try{snapshot=await demoSnapshot(c);}catch(error){state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);throw new Error("Данные аккаунта недоступны: торговля остановлена. Биржевые Stop Loss остаются активными. "+String(error.message||error));}
- const openBySymbol=new Map(snapshot.positions.map(p=>[p.symbol,p])),actions=[];
- state.cooldowns=state.cooldowns||{};
- for(const symbol of symbols){
-  if(!openBySymbol.has(symbol)){delete owned[symbol];state.cooldowns[symbol]=Date.now();}
- }
- state.botPositions=owned;await putDemoState(env,state);
- const positions=snapshot.positions.filter(p=>owned[p.symbol]);
- if(!positions.length)return actions;
+ let state=await demoState(env),owned=state.botPositions||{},symbols=Object.keys(owned),actions=[],snapshot;
+ try{snapshot=await demoSnapshot(c);}
+ catch(error){state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);throw new Error("Данные аккаунта недоступны: торговля остановлена. Биржевые Stop Loss остаются активными. "+String(error.message||error));}
  let dayPnl;
- try{dayPnl=await demoDayPnl(c,snapshot.positions);}
+ try{dayPnl=await demoDailyPnl(c,snapshot.positions);}
  catch(error){
-  for(const p of positions)actions.push(await closeDemoPosition(c,env,p,"safety_exit"));
+  state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);
+  for(const p of snapshot.positions.filter(p=>owned[p.symbol]))actions.push(await closeDemoPosition(c,env,p,"safety_exit"));
   return actions;
  }
+ const openBySymbol=new Map(snapshot.positions.map(p=>[p.symbol,p]));
+ state.cooldowns=state.cooldowns||{};
+ for(const symbol of symbols)if(!openBySymbol.has(symbol)){delete owned[symbol];state.cooldowns[symbol]=Date.now();}
+ state.botPositions=owned;
  if(dayPnl<=-snapshot.equity*DR.day){
-  for(const p of positions)actions.push(await closeDemoPosition(c,env,p,"daily_loss_limit"));
+  state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);
+  for(const p of snapshot.positions.filter(p=>owned[p.symbol]))actions.push(await closeDemoPosition(c,env,p,"daily_loss_limit"));
   return actions;
  }
+ await putDemoState(env,state);
+ const positions=snapshot.positions.filter(p=>owned[p.symbol]);
  for(const p of positions){
   const owner=owned[p.symbol],expected=owner.side==="long"?"Buy":"Sell";
   if(p.side!==expected||(owner.createdTime&&p.createdTime&&Math.abs(Number(p.createdTime)-Number(owner.createdTime))>5000)){
-   const fresh=await demoState(env);fresh.running=false;fresh.pausedAt=new Date().toISOString();fresh.botPositions=fresh.botPositions||{};delete fresh.botPositions[p.symbol];await putDemoState(env,fresh);
+   const fresh=await demoState(env);fresh.running=false;fresh.pausedAt=new Date().toISOString();fresh.botPositions=fresh.botPositions||{};delete fresh.botPositions[p.symbol];fresh.cooldowns=fresh.cooldowns||{};fresh.cooldowns[p.symbol]=Date.now();await putDemoState(env,fresh);
    actions.push({symbol:p.symbol,status:"ownership_mismatch",reason:"manual_or_replaced_position"});
    continue;
   }
