@@ -289,7 +289,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     }), env);
     const firstHeartbeatBody = await firstHeartbeat.json();
     assert.equal(firstHeartbeat.status, 200, JSON.stringify(firstHeartbeatBody));
-    assert.equal(firstHeartbeatBody.managed.length, 0);
+    assert.equal(firstHeartbeatBody.managed.length, 0, JSON.stringify(firstHeartbeatBody));
     marketMarkPrice = "103.00";
     positionRows[0].markPrice = marketMarkPrice;
     positionRows[0].unrealisedPnl = "12.00";
