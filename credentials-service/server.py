@@ -5,7 +5,6 @@ It never returns credentials and never places orders.
 """
 from __future__ import annotations
 
-import hmac
 import json
 import os
 import re
@@ -21,8 +20,7 @@ CREDENTIALS_FILE = DATA_DIR / "credentials.json"
 FREQTRADE_URL = os.environ.get("FREQTRADE_URL", "http://freqtrade:8080").rstrip("/")
 API_USERNAME = os.environ.get("FREQTRADE__API_SERVER__USERNAME", "admin")
 API_PASSWORD = os.environ.get("FREQTRADE__API_SERVER__PASSWORD", "")
-MAX_BODY = 20000
-SERVICE_TOKEN = os.environ.get("CREDENTIALS_SERVICE_TOKEN", "")
+MAX_BODY = 4096
 
 
 def configured_status(path: Path | None = None) -> dict:
@@ -41,48 +39,28 @@ def validate_and_store(api_key: str, api_secret: str, path: Path | None = None) 
         raise ValueError("Введите оба API-ключа.")
     api_key, api_secret = api_key.strip(), api_secret.strip()
     if not api_key or not api_secret or len(api_key) > 256 or len(api_secret) > 256:
-        raise ValueError("Проверьте оба поля API Key и API Secret (максимум 256 символов).")
-    if "-----BEGIN" in api_secret or "\n" in api_secret or "\r" in api_secret:
-        raise ValueError("Для Freqtrade + CCXT нужен системный HMAC API Secret. RSA PEM Private Key не поддерживается этим подключением.")
+        raise ValueError("Проверьте оба поля API Key и API Secret.")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", api_key) or not re.fullmatch(r"[A-Za-z0-9_-]+", api_secret):
-        raise ValueError("Ключи содержат недопустимые символы. Вставьте значения без пробелов и кавычек.")
+        raise ValueError("Ключи содержат недопустимые символы.")
 
+    # Validate only against Bybit Demo. This request reads account balance; it
+    # does not create, amend, or cancel orders.
     import ccxt
 
     exchange = ccxt.bybit({
         "apiKey": api_key,
         "secret": api_secret,
         "enableRateLimit": True,
-        "timeout": 15000,
-        "options": {"defaultType": "swap", "defaultSubType": "linear"},
+        "options": {"defaultType": "swap"},
     })
     try:
         enable_demo = getattr(exchange, "enable_demo_trading", None)
         if not callable(enable_demo):
-            raise RuntimeError("Установленная версия CCXT не поддерживает Bybit Demo Trading. Обновите образ Freqtrade/CCXT.")
+            raise RuntimeError("The installed CCXT version cannot select Bybit Demo.")
         enable_demo(True)
         balance = exchange.fetch_balance()
         if not isinstance(balance, dict):
-            raise RuntimeError("Bybit Demo вернул некорректный ответ баланса.")
-    except ccxt.AuthenticationError as exc:
-        message = str(exc)
-        code = re.search(r"(?:retCode|ret_code|code)[^0-9]{0,12}(10003|10004|10005|10002)", message, re.I)
-        error_code = code.group(1) if code else ""
-        if error_code == "10004":
-            raise ValueError("Bybit Demo отклонил подпись (10004). Проверьте, что API Key и HMAC API Secret скопированы одной парой именно из Demo Trading. Не используйте ключи Testnet или Live.") from None
-        if error_code == "10003":
-            raise ValueError("Bybit Demo не распознал API Key (10003). Создайте ключ именно в аккаунте Demo Trading.") from None
-        if error_code == "10002":
-            raise ValueError("Bybit отклонил временную метку (10002). Проверьте синхронизацию времени сервера и повторите попытку.") from None
-        raise ValueError("Bybit отклонил аутентификацию. Проверьте API Key, HMAC API Secret и тип ключа (System-generated).") from None
-    except ccxt.PermissionDenied:
-        raise ValueError("Bybit отклонил доступ (10005). Проверьте разрешения API-ключа для чтения баланса и торговли Futures.") from None
-    except ccxt.RateLimitExceeded:
-        raise RuntimeError("Bybit ограничил частоту запросов. Подождите минуту и повторите попытку.") from None
-    except ccxt.RequestTimeout:
-        raise RuntimeError("Bybit Demo не ответил за 15 секунд. Проверьте соединение и повторите попытку.") from None
-    except ccxt.NetworkError:
-        raise RuntimeError("Не удалось связаться с Bybit Demo. Проверьте доступность сети и повторите попытку.") from None
+            raise RuntimeError("Invalid balance response.")
     finally:
         close = getattr(exchange, "close", None)
         if callable(close):
@@ -110,37 +88,6 @@ def validate_and_store(api_key: str, api_secret: str, path: Path | None = None) 
                 os.unlink(temporary)
         except OSError:
             pass
-
-
-def stop_engine() -> None:
-    """Stop Freqtrade before deleting the credentials it currently has loaded."""
-    try:
-        with urllib.request.urlopen(FREQTRADE_URL + "/api/v1/ping", timeout=3):
-            pass
-    except (OSError, urllib.error.URLError):
-        return
-
-    if not API_PASSWORD:
-        raise RuntimeError("Freqtrade API password is not configured.")
-    login_body = json.dumps({"username": API_USERNAME, "password": API_PASSWORD}).encode()
-    login_req = urllib.request.Request(
-        FREQTRADE_URL + "/api/v1/token/login",
-        data=login_body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(login_req, timeout=5) as response:
-        token = json.loads(response.read().decode()).get("access_token")
-    if not token:
-        raise RuntimeError("Freqtrade API authentication failed.")
-    stop_req = urllib.request.Request(
-        FREQTRADE_URL + "/api/v1/stop",
-        data=b"",
-        headers={"Authorization": "Bearer " + token},
-        method="POST",
-    )
-    with urllib.request.urlopen(stop_req, timeout=15):
-        pass
 
 
 def reload_engine() -> str:
@@ -196,11 +143,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def authorized(self) -> bool:
-        supplied = self.headers.get("Authorization", "")
-        expected = "Bearer " + SERVICE_TOKEN
-        return bool(SERVICE_TOKEN) and hmac.compare_digest(supplied, expected)
-
     def same_origin(self) -> bool:
         origin = self.headers.get("Origin")
         if not origin:
@@ -210,18 +152,12 @@ class Handler(BaseHTTPRequestHandler):
         return parsed.netloc == host and parsed.scheme in ("http", "https")
 
     def do_GET(self) -> None:
-        if not self.authorized():
-            self.send_json(401, {"error": "Unauthorized"})
-            return
         if self.path != "/status":
             self.send_json(404, {"error": "Not found"})
             return
         self.send_json(200, configured_status())
 
     def do_POST(self) -> None:
-        if not self.authorized():
-            self.send_json(401, {"error": "Unauthorized"})
-            return
         if self.path != "/save":
             self.send_json(404, {"error": "Not found"})
             return
@@ -251,32 +187,10 @@ class Handler(BaseHTTPRequestHandler):
             })
         except ValueError as exc:
             self.send_json(400, {"error": str(exc)})
-        except RuntimeError as exc:
-            self.send_json(503, {"error": str(exc)})
         except Exception:
-            # Never return request headers, credentials, or raw exchange payloads.
+            # Do not expose exchange exceptions: they may contain request details.
             self.send_json(400, {
-                "error": "Bybit Demo не принял ключи. Проверьте пару API Key/HMAC Secret, Demo Trading и разрешение чтения баланса."
-            })
-
-    def do_DELETE(self) -> None:
-        if not self.authorized():
-            self.send_json(401, {"error": "Unauthorized"})
-            return
-        if self.path != "/remove":
-            self.send_json(404, {"error": "Not found"})
-            return
-        if not self.same_origin():
-            self.send_json(403, {"error": "Cross-origin request rejected"})
-            return
-        try:
-            if CREDENTIALS_FILE.exists():
-                stop_engine()
-                CREDENTIALS_FILE.unlink()
-            self.send_json(200, {"ok": True, "configured": False, "message": "Ключи удалены. Торговый движок остановлен и ожидает новое подключение."})
-        except Exception:
-            self.send_json(503, {
-                "error": "Не удалось безопасно остановить торговый движок. Ключи не удалены; сначала проверьте доступность Freqtrade API."
+                "error": "Bybit Demo не принял ключи. Проверьте, что оба ключа созданы именно в Demo Trading и имеют доступ к чтению баланса."
             })
 
 
