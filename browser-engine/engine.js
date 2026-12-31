@@ -42,11 +42,11 @@ async function scan() {
           "4h: EMA20/50/200 " + [h4.ema20, h4.ema50, h4.ema200].map(x => format(x, 2)).join(" / "),
           "Стакан: " + (micro.valid ? "спред " + format(micro.spreadPct * 100, 3) + "% · дисбаланс " + format(micro.imbalance, 3) : micro.reason),
           "Поток сделок: " + (micro.valid ? "buy " + format(micro.aggressiveBuyRatio * 100, 1) + "% · " + micro.tradeCount + " сделок" : "н/д"),
-          "Исследовательский фильтр: " + (signal.long ? "LONG-кандидат" : signal.short ? "SHORT-кандидат" : "нет") + " — " + signal.reason
+          "Стратегия: " + (signal.long ? "LONG-кандидат" : signal.short ? "SHORT-кандидат" : "нет") + " — " + signal.reason
         ].join("\n"));
       } catch (error) { reports.push(symbol + "\nОшибка получения данных: " + error.message); }
     }
-    render("БРАУЗЕРНЫЙ АНАЛИЗАТОР · PUBLIC DATA ONLY\nПоследнее обновление: " + new Date().toLocaleString() + "\n\n" + reports.join("\n\n") +
+    render("ALGO BOT · BYBIT DEMO FUTURES\nПоследнее обновление: " + new Date().toLocaleString() + "\n\n" + reports.join("\n\n") +
       "\n\nТорговля: "+(tradingEnabled?"активна в Bybit Demo":"остановлена")+". Worker повторно проверяет каждый сигнал и риск перед ордером. Safari может приостановить вкладку в фоне.");
   } finally { scanning = false; }
 }
