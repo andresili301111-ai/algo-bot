@@ -277,6 +277,9 @@ async function closeDemoPosition(c,env,position,reason){
  const reasonCode=reason==="net_take_profit_after_costs"?"T":reason==="strategy_reversal"?"S":reason==="daily_loss_limit"?"D":reason==="risk_budget"?"R":"X";
  const created=Number(position.createdTime)||0,bucket=Math.floor(Date.now()/60000).toString(36);
  const link=("cl"+symbol+reasonCode+created.toString(36)+bucket).slice(0,36);
+ if(reason==="daily_loss_limit"||reason==="risk_budget"||reason==="safety_exit"){
+  const halt=await demoState(env);halt.running=false;halt.pausedAt=new Date().toISOString();await putDemoState(env,halt);
+ }
  const previous=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link});
  const old=(previous.list||[])[0];
  if(old&&["New","PartiallyFilled","Untriggered"].includes(old.orderStatus))return {symbol,status:"close_pending",orderId:old.orderId,reason};
@@ -286,7 +289,7 @@ async function closeDemoPosition(c,env,position,reason){
   try{await bybitDemoPrivatePost(c,"/v5/order/create",body);}
   catch(e){
    const check=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link}).catch(()=>({list:[]}));
-   if(!(check.list||[]).length)throw e;
+   if(!(check.list||[]).length){const halt=await demoState(env);halt.running=false;halt.pausedAt=new Date().toISOString();await putDemoState(env,halt);throw e;}
   }
  }
  let remaining=before;
