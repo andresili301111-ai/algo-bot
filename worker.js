@@ -123,7 +123,7 @@ async function bybitDemoPrivateGet(credentials,path,params={}){
 }
 
 async function bybitDemoPrivatePost(c,path,body){
- if(!["/v5/account/set-margin-mode","/v5/position/set-leverage","/v5/order/create","/v5/position/trading-stop"].includes(path))throw new Error("Недопустимый торговый endpoint.");
+ if(!["/v5/account/set-margin-mode","/v5/position/set-leverage","/v5/order/create","/v5/order/cancel","/v5/position/trading-stop"].includes(path))throw new Error("Недопустимый торговый endpoint.");
  const payload=JSON.stringify(body),rw="10000";
  for(let i=0;i<2;i++){
   const ts=String(Math.trunc(await bybitDemoServerTime())),sig=await bybitSignature(c.apiSecret,ts+c.apiKey+rw+payload);
@@ -162,14 +162,24 @@ async function demoMarket(symbol){
  let [a,b,c,book,trades]=await Promise.all([demoPublicGet("/v5/market/kline",{category:"linear",symbol,interval:"15",limit:250}),demoPublicGet("/v5/market/kline",{category:"linear",symbol,interval:"60",limit:250}),demoPublicGet("/v5/market/kline",{category:"linear",symbol,interval:"240",limit:250}),demoPublicGet("/v5/market/orderbook",{category:"linear",symbol,limit:50}),demoPublicGet("/v5/market/recent-trade",{category:"linear",symbol,limit:100})]);
  let m=demoFrame(a.list,"15"),h=demoFrame(b.list,"60"),f=demoFrame(c.list,"240"),now=Date.now(),bids=(book.b||[]).map(x=>[+x[0],+x[1]]).filter(x=>x.every(Number.isFinite)&&x[0]>0&&x[1]>0).sort((x,y)=>y[0]-x[0]).slice(0,10),asks=(book.a||[]).map(x=>[+x[0],+x[1]]).filter(x=>x.every(Number.isFinite)&&x[0]>0&&x[1]>0).sort((x,y)=>x[0]-y[0]).slice(0,10),ts=+book.ts;
  if(!bids.length||!asks.length||bids[0][0]>=asks[0][0]||!Number.isFinite(ts)||now-ts>15000||ts-now>5000)throw new Error("Стакан некорректен или устарел.");
- let tr=(trades.list||[]).map(t=>({p:+t.price,s:+t.size,side:t.side,time:+t.time})).filter(t=>t.p>0&&t.s>0&&Number.isFinite(t.time)&&now-t.time<=60000&&(t.side==="Buy"||t.side==="Sell"));if(!tr.length)throw new Error("Нет свежих публичных сделок.");
+ let tr=(trades.list||[]).map(t=>({p:+t.price,s:+t.size,side:t.side,time:+t.time})).filter(t=>t.p>0&&t.s>0&&Number.isFinite(t.time)&&now-t.time<=60000&&t.time<=now+5000&&(t.side==="Buy"||t.side==="Sell"));if(!tr.length)throw new Error("Нет свежих публичных сделок.");
  let bd=bids.reduce((s,x)=>s+x[0]*x[1],0),ad=asks.reduce((s,x)=>s+x[0]*x[1],0),buy=tr.filter(x=>x.side==="Buy").reduce((s,x)=>s+x.p*x.s,0),sell=tr.filter(x=>x.side==="Sell").reduce((s,x)=>s+x.p*x.s,0),micro={bid:bids[0][0],ask:asks[0][0],spread:(asks[0][0]-bids[0][0])/((asks[0][0]+bids[0][0])/2),bidDepth:bd,askDepth:ad,imbalance:(bd-ad)/(bd+ad),buyRatio:buy/(buy+sell)};
  if(!Number.isFinite(micro.imbalance)||!Number.isFinite(micro.buyRatio)||micro.spread>DR.spread)throw new Error("Спред/стакан не прошли риск-фильтр 0,05%.");
  let all=[m,h,f],quality=m.adx>=22&&m.volume>0&&m.volumeRatio>=1.2&&m.atrPct>=.0005&&m.atrPct<=.008&&m.bodyRatio>=.3,lt=all.every(x=>x.ema20>x.ema50&&x.ema50>x.ema200),st=all.every(x=>x.ema20<x.ema50&&x.ema50<x.ema200),lb=m.close>m.priorHigh+.1*m.atr&&m.closeLocation>=.7&&m.close-m.priorHigh<=1.5*m.atr,sb=m.close<m.priorLow-.1*m.atr&&m.closeLocation<=.3&&m.priorLow-m.close<=1.5*m.atr;
  return {m,book:{bids,asks},micro,long:quality&&lt&&m.roc3>.001&&m.rsi>=52&&m.rsi<=72&&lb&&micro.buyRatio>=.55&&micro.imbalance>=.05,short:quality&&st&&m.roc3<-.001&&m.rsi>=28&&m.rsi<=48&&sb&&micro.buyRatio<=.45&&micro.imbalance<=-.05};
 }
 async function demoSnapshot(c){let [w,p]=await Promise.all([bybitDemoPrivateGet(c,"/v5/account/wallet-balance",{accountType:"UNIFIED",coin:"USDT"}),bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",settleCoin:"USDT"})]);let a=(w.list||[])[0]||{},equity=Number(a.totalEquity),available=Number(a.totalAvailableBalance),positions=(p.list||[]).filter(x=>Number(x.size)>0);if(!Number.isFinite(equity)||equity<=0||!Number.isFinite(available)||available<0)throw new Error("Некорректный USDT equity/available balance.");return {equity,available,positions};}
-async function demoDayPnl(c,positions){let d=new Date(),start=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()),x=await bybitDemoPrivateGet(c,"/v5/position/closed-pnl",{category:"linear",startTime:start,endTime:Date.now(),limit:100}),real=(x.list||[]).reduce((s,p)=>s+Number(p.closedPnl||0),0);if(!Number.isFinite(real))throw new Error("Не удалось проверить дневной PnL.");return real+positions.reduce((s,p)=>s+Number(p.unrealisedPnl||0),0);}
+async function demoDayPnl(c,positions){
+ let d=new Date(),start=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()),cursor="",real=0;
+ for(let page=0;page<20;page++){
+  let params={category:"linear",startTime:start,endTime:Date.now(),limit:100};if(cursor)params.cursor=cursor;
+  let x=await bybitDemoPrivateGet(c,"/v5/position/closed-pnl",params);
+  for(let p of (x.list||[])){let v=Number(p.closedPnl);if(!Number.isFinite(v))throw new Error("Не удалось проверить дневной PnL.");real+=v;}
+  cursor=x.nextPageCursor||"";if(!cursor)break;
+ }
+ if(cursor)throw new Error("Слишком много закрытых сделок для полной проверки дневного PnL. Входы заблокированы.");
+ return real+positions.reduce((s,p)=>s+(Number(p.unrealisedPnl)||0),0);
+}
 async function demoPreflight(c){
  let info=await bybitDemoPrivateGet(c,"/v5/account/info",{}),mode=info.marginMode||info.margin_mode;
  if(mode!=="ISOLATED_MARGIN"){
@@ -180,6 +190,37 @@ async function demoPreflight(c){
  let s=await demoSnapshot(c);if(s.positions.some(p=>Number(p.positionIdx)!==0))throw new Error("Обнаружен Hedge Mode. Нужен One-Way Mode (positionIdx=0).");
  for(let symbol of DEMO_SYMBOLS){let z=await demoPublicGet("/v5/market/instruments-info",{category:"linear",symbol}),it=(z.list||[])[0];if(!it||Number(it.leverageFilter&&it.leverageFilter.maxLeverage)<100)throw new Error(symbol+": плечо 100x недоступно.");await bybitDemoPrivatePost(c,"/v5/position/set-leverage",{category:"linear",symbol,buyLeverage:"100",sellLeverage:"100"});}
  return {equity:s.equity,available:s.available,openPositions:s.positions.length};
+}
+async function ensureDemoStop(c,env,symbol,side,stopLoss,orderLinkId){
+ let position=null;
+ for(let i=0;i<5;i++){
+  const r=await bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",symbol});
+  position=(r.list||[]).find(p=>Number(p.size)>0&&Number(p.positionIdx)===0)||null;
+  if(position)break;
+  await new Promise(resolve=>setTimeout(resolve,600));
+ }
+ if(!position){
+  const r=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId});
+  const order=(r.list||[])[0];
+  if(order&&["New","PartiallyFilled","Untriggered"].includes(order.orderStatus)){
+   await bybitDemoPrivatePost(c,"/v5/order/cancel",{category:"linear",symbol,orderLinkId});
+   throw new Error("Ордер не исполнился сразу; он отменён, новые входы остановлены.");
+  }
+  if(order&&order.orderStatus==="Filled")throw new Error("Bybit подтвердил исполнение, но позиция пока не появилась в API. Прикреплённый Stop Loss отправлен вместе с ордером; проверьте позицию в Demo.");
+  throw new Error("Не удалось подтвердить позицию после ордера. Повторный вход заблокирован.");
+ }
+ if(Number(position.stopLoss)>0)return true;
+ try{
+  await bybitDemoPrivatePost(c,"/v5/position/trading-stop",{category:"linear",symbol,positionIdx:0,tpslMode:"Full",stopLoss,slTriggerBy:"MarkPrice"});
+  const verify=await bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",symbol});
+  const p=(verify.list||[]).find(x=>Number(x.size)>0&&Number(x.positionIdx)===0);
+  if(p&&Number(p.stopLoss)>0)return true;
+ }catch(e){}
+ const state=await demoState(env);state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);
+ try{
+  await bybitDemoPrivatePost(c,"/v5/order/create",{category:"linear",symbol,side:side==="long"?"Sell":"Buy",orderType:"Market",qty:String(position.size),positionIdx:0,reduceOnly:true,orderLinkId:("ac"+symbol+Date.now().toString(36)).slice(0,36)});
+  throw new Error("Биржа не подтвердила Stop Loss. Отправлен reduce-only рыночный ордер для закрытия позиции; движок остановлен.");
+ }catch(e){if(String(e.message||e).includes("Отправлен reduce-only"))throw e;throw new Error("КРИТИЧЕСКИ: Stop Loss не удалось подтвердить, а reduce-only закрытие отклонено: "+String(e.message||e)+". Движок остановлен.");}
 }
 async function demoExecute(c,env,b){
  if(!DEMO_SYMBOLS.includes(b.symbol)||!["long","short"].includes(b.side)||!Number.isFinite(Number(b.candleStart)))throw new Error("Некорректный сигнал.");
@@ -199,7 +240,8 @@ async function demoExecute(c,env,b){
  let old=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link});if((old.list||[]).length)return {ok:true,duplicate:true,order:(old.list||[])[0].orderId,orderLinkId:link};
  let orderBody={category:"linear",symbol:b.symbol,side:b.side==="long"?"Buy":"Sell",orderType:"Market",qty,positionIdx:0,orderLinkId:link,tpslMode:"Full",stopLoss,slTriggerBy:"MarkPrice"};
  let order;try{order=await bybitDemoPrivatePost(c,"/v5/order/create",orderBody);}catch(e){let check=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link}).catch(()=>({list:[]}));if((check.list||[]).length)return {ok:true,recovered:true,order:(check.list||[])[0].orderId,orderLinkId:link};throw e;}
- return {ok:true,environment:"BYBIT_DEMO",symbol:b.symbol,side:b.side,orderId:order.orderId,orderLinkId:link,qty,leverage:100,margin:stake,notional,stopLoss,estimatedStopLoss:loss,dayPnl:day};
+ await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);
+ return {ok:true,environment:"BYBIT_DEMO",symbol:b.symbol,side:b.side,orderId:order.orderId,orderLinkId:link,qty,leverage:100,margin:stake,notional,stopLoss,stopLossVerified:true,estimatedStopLoss:loss,dayPnl:day};
 }
 async function demoTradingRoute(req,env,url){
  if(!await valid(req,env))return secureJson({error:"Authentication required"},401);
