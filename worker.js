@@ -180,6 +180,12 @@ async function demoDayPnl(c,positions){
  if(cursor)throw new Error("Слишком много закрытых сделок для полной проверки дневного PnL. Входы заблокированы.");
  return real+positions.reduce((s,p)=>s+(Number(p.unrealisedPnl)||0),0);
 }
+async function verifyDemoOneWay(c,symbol){
+ const r=await bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",symbol});
+ const rows=r.list||[];
+ if(!rows.length||rows.some(p=>Number(p.positionIdx)!==0))throw new Error(symbol+": One-Way Mode не подтверждён по positionIdx. Вход заблокирован.");
+ return true;
+}
 async function demoPreflight(c){
  let info=await bybitDemoPrivateGet(c,"/v5/account/info",{}),mode=info.marginMode||info.margin_mode;
  if(mode!=="ISOLATED_MARGIN"){
@@ -188,7 +194,7 @@ async function demoPreflight(c){
  }
  if(mode!=="ISOLATED_MARGIN")throw new Error("Bybit не подтвердил режим Isolated Margin. Запуск заблокирован.");
  let s=await demoSnapshot(c);if(s.positions.some(p=>Number(p.positionIdx)!==0))throw new Error("Обнаружен Hedge Mode. Нужен One-Way Mode (positionIdx=0).");
- for(let symbol of DEMO_SYMBOLS){let z=await demoPublicGet("/v5/market/instruments-info",{category:"linear",symbol}),it=(z.list||[])[0];if(!it||Number(it.leverageFilter&&it.leverageFilter.maxLeverage)<100)throw new Error(symbol+": плечо 100x недоступно.");await bybitDemoPrivatePost(c,"/v5/position/set-leverage",{category:"linear",symbol,buyLeverage:"100",sellLeverage:"100"});}
+ for(let symbol of DEMO_SYMBOLS){await verifyDemoOneWay(c,symbol);let z=await demoPublicGet("/v5/market/instruments-info",{category:"linear",symbol}),it=(z.list||[])[0];if(!it||Number(it.leverageFilter&&it.leverageFilter.maxLeverage)<100)throw new Error(symbol+": плечо 100x недоступно.");await bybitDemoPrivatePost(c,"/v5/position/set-leverage",{category:"linear",symbol,buyLeverage:"100",sellLeverage:"100"});}
  return {equity:s.equity,available:s.available,openPositions:s.positions.length};
 }
 async function ensureDemoStop(c,env,symbol,side,stopLoss,orderLinkId){
@@ -233,6 +239,7 @@ async function demoExecute(c,env,b){
  if(!DEMO_SYMBOLS.includes(b.symbol)||!["long","short"].includes(b.side)||!Number.isFinite(Number(b.candleStart)))throw new Error("Некорректный сигнал.");
  let state=await demoState(env);if(!state.running)throw new Error("Торговый движок остановлен.");if(Date.now()-(Number(state.lastHeartbeat)||0)>120000){state.running=false;await putDemoState(env,state);throw new Error("Heartbeat Safari просрочен: новые входы остановлены.");}
  let accountInfo=await bybitDemoPrivateGet(c,"/v5/account/info",{});if((accountInfo.marginMode||accountInfo.margin_mode)!=="ISOLATED_MARGIN")throw new Error("Режим Isolated Margin изменён. Новые входы заблокированы.");
+ await verifyDemoOneWay(c,b.symbol);
  let m=await demoMarket(b.symbol);if(m.m.time!==Number(b.candleStart)||!(b.side==="long"?m.long:m.short))throw new Error("Серверная перепроверка не подтвердила актуальный сигнал.");
  let s=await demoSnapshot(c),day=await demoDayPnl(c,s.positions);if(day<=-s.equity*DR.day)throw new Error("Достигнут дневной лимит убытка 2%.");
  if(s.positions.length>=DR.maxPos)throw new Error("Уже открыты две позиции.");if(s.positions.some(p=>p.symbol===b.symbol))throw new Error("По инструменту уже есть позиция.");if(s.positions.some(p=>Number(p.positionIdx)!==0))throw new Error("Обнаружен Hedge Mode.");
