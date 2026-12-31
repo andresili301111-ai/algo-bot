@@ -32,7 +32,9 @@
       });
       const data = await readResponse(response);
       status.textContent = data.configured
-        ? "Bybit Demo Futures подключён · ключи сохранены на сервере"
+        ? (data.engineConfigured
+          ? "Ключ Bybit Demo проверен и сохранён · торговый движок подключён"
+          : "Ключ Bybit Demo проверен и сохранён · торговый движок пока не подключён")
         : (data.error || "Bybit Demo Futures ещё не подключён");
       if (remove) remove.hidden = !data.configured;
     } catch (error) {
@@ -86,7 +88,9 @@
       const result = await readResponse(response);
       keyInput.value = "";
       secretInput.value = "";
-      status.textContent = result.message;
+      status.textContent = result.message + (result.engineConfigured
+        ? " Торговый движок подключён."
+        : " Важно: торговый движок пока не подключён.");
       await refreshCredentialsStatus();
     } catch (error) {
       status.textContent = error.name === "TimeoutError"
