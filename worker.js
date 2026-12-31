@@ -8,116 +8,38 @@ async function issue(env,exp){const p=b64u(enc(JSON.stringify({exp})));return p+
 async function valid(req,env){try{if(!env.APP_SESSION_SECRET)return false;const c=req.headers.get('Cookie')||'';const t=c.split(';').map(x=>x.trim()).find(x=>x.startsWith('site_session='))?.slice(13);if(!t)return false;const [p,s]=t.split('.');if(!p||!s)return false;const w=b64u(await mac(env.APP_SESSION_SECRET,p));if(s.length!==w.length)return false;let d=0;for(let i=0;i<s.length;i++)d|=s.charCodeAt(i)^w.charCodeAt(i);if(d)return false;const q=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(p.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((p.length+3)%4)),c=>c.charCodeAt(0))));return Number.isInteger(q.exp)&&q.exp>Date.now()/1000}catch{return false}}
 function secureResponse(body,status=200,headers={}){return new Response(body,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY','content-security-policy':"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",...headers}})}
 function secureJson(data,status=200,headers={}){return secureResponse(JSON.stringify(data),status,{'content-type':'application/json; charset=utf-8',...headers})}
-const bytesFromB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-const toB64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
-async function credentialKey(env){if(!env.CREDENTIALS_ENCRYPTION_KEY)throw new Error("Credential encryption is not configured");return crypto.subtle.importKey("raw",bytesFromB64(env.CREDENTIALS_ENCRYPTION_KEY),{name:"AES-GCM"},false,["encrypt","decrypt"])}
-async function encryptCredentials(env,value){const iv=crypto.getRandomValues(new Uint8Array(12));const key=await credentialKey(env);const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,enc(JSON.stringify(value)));return JSON.stringify({v:1,iv:toB64(iv),data:toB64(ciphertext)})}
-async function decryptCredentials(env,value){const saved=JSON.parse(value);if(saved.v!==1)throw new Error("Unsupported credential format");const key=await credentialKey(env);const plaintext=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytesFromB64(saved.iv)},key,bytesFromB64(saved.data));return JSON.parse(new TextDecoder().decode(plaintext))}
-const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("");
-function concatBytes(...arrays){const size=arrays.reduce((n,a)=>n+a.length,0);const out=new Uint8Array(size);let offset=0;for(const a of arrays){out.set(a,offset);offset+=a.length;}return out;}
-function derLength(length){if(length<128)return Uint8Array.of(length);const bytes=[];for(let n=length;n>0;n=Math.floor(n/256))bytes.unshift(n&255);return Uint8Array.of(0x80|bytes.length,...bytes);}
-function derWrap(tag,content){return concatBytes(Uint8Array.of(tag),derLength(content.length),content);}
-async function bybitSignature(apiSecret,payload){
- if(apiSecret.includes("-----BEGIN")){
-  const match=apiSecret.match(/-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/);
-  if(!match)throw new Error("RSA Private Key PEM имеет неверный формат.");
-  const keyBytes=bytesFromB64(match[2].replace(/\s/g,""));
-  let pkcs8=keyBytes;
-  if(match[1]==="RSA PRIVATE KEY"){
-   const algorithm=Uint8Array.of(0x30,0x0d,0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01,0x05,0x00);
-   pkcs8=derWrap(0x30,concatBytes(Uint8Array.of(0x02,0x01,0x00),algorithm,derWrap(0x04,keyBytes)));
-  }else if(match[1]!=="PRIVATE KEY")throw new Error("Поддерживается незашифрованный RSA Private Key в PEM-формате.");
-  const key=await crypto.subtle.importKey("pkcs8",pkcs8,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
-  return toB64(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",key,enc(payload)));
- }
- const key=await crypto.subtle.importKey("raw",enc(apiSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
- return hex(await crypto.subtle.sign("HMAC",key,enc(payload)));
-}
-async function bybitDemoServerTime(){
- let response;
- try{
-  response=await fetch("https://api-demo.bybit.com/v5/market/time",{method:"GET",cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(8000)});
- }catch(error){
-  if(error&&error.name==="TimeoutError")throw new Error("Bybit Demo не ответил на запрос синхронизации времени за 8 секунд. Проверьте доступность сети.");
-  throw new Error("Не удалось связаться с Bybit Demo для синхронизации времени: "+String(error&&error.message||error));
- }
- if(!response.ok)throw new Error("Bybit Demo time endpoint вернул HTTP "+response.status+".");
- let data;try{data=await response.json()}catch{throw new Error("Bybit Demo вернул некорректный ответ сервера времени.");}
- const serverTime=Number(data&&data.time)||Number(data&&data.result&&data.result.timeNano)/1e6||Number(data&&data.result&&data.result.timeSecond)*1000;
- if(!Number.isFinite(serverTime)||serverTime<=0)throw new Error("Не удалось определить серверное время Bybit Demo.");
- return serverTime;
-}
-async function bybitDemoRequest(apiKey,apiSecret,path){
- if(!/^\\/v5\\/[a-z0-9\\/-]+$/.test(path))throw new Error("Недопустимый путь Bybit API.");
- const recvWindow="10000",query="";
- for(let attempt=0;attempt<2;attempt++){
-  const timestamp=String(Math.trunc(await bybitDemoServerTime()));
-  const signature=await bybitSignature(apiSecret,timestamp+apiKey+recvWindow+query);
-  const headers={"X-BAPI-API-KEY":apiKey,"X-BAPI-TIMESTAMP":timestamp,"X-BAPI-RECV-WINDOW":recvWindow,"X-BAPI-SIGN":signature,"X-BAPI-SIGN-TYPE":"2","Accept":"application/json"};
-  let response;
-  try{response=await fetch("https://api-demo.bybit.com"+path,{method:"GET",cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(10000),headers});}
-  catch(error){
-   if(error&&error.name==="TimeoutError")throw new Error("Bybit Demo не ответил за 10 секунд. Проверьте доступность API и повторите попытку.");
-   throw new Error("Сетевая ошибка при обращении к Bybit Demo: "+String(error&&error.message||error));
-  }
-  let data;try{data=await response.json()}catch{throw new Error("Bybit Demo вернул HTTP "+response.status+" без корректного JSON-ответа.");}
-  if(!response.ok)throw new Error("Bybit Demo вернул HTTP "+response.status+": "+String(data&&data.retMsg||"ошибка HTTP"));
-  const code=Number(data&&data.retCode);
-  if(code===0)return data.result||{};
-  if(code===10002&&attempt===0)continue;
-  if(code===10004)throw new Error("Bybit Demo отклонил подпись (10004). Код подписи проверен, но сервер не принял пару API Key/Secret. Убедитесь, что это точная пара из раздела Demo Trading: HMAC — системный API Secret; RSA — полный незашифрованный PEM Private Key, соответствующий публичному ключу в Bybit. Не используйте ключи Testnet или Live.");
-  if(code===10003)throw new Error("Bybit Demo не распознал API Key (10003). Создайте ключ именно внутри Demo Trading; ключи Testnet и Live не подходят.");
-  if(code===10002)throw new Error("Bybit отклонил временную метку (10002) даже после синхронизации с сервером. Повторите попытку позже.");
-  if(code===10005)throw new Error("Bybit отклонил запрос из-за разрешений API (10005). Проверьте разрешения Contract Trade: Order и Position.");
-  if(code===10006)throw new Error("Превышен лимит запросов Bybit (10006). Подождите и повторите попытку.");
-  throw new Error("Bybit Demo API отклонил запрос (code "+(Number.isFinite(code)?code:"unknown")+"): "+String(data&&data.retMsg||"unknown error"));
- }
- throw new Error("Bybit Demo не принял запрос после повторной синхронизации времени.");
-}
-async function credentialsRoute(request,env,url){
+async function credentialsProxyRoute(request,env,url){
  if(!await valid(request,env))return secureJson({error:"Authentication required"},401);
+ const routes={
+  "/credentials/status":{method:"GET",path:"/status"},
+  "/credentials/save":{method:"POST",path:"/save"},
+  "/credentials/remove":{method:"DELETE",path:"/remove"}
+ };
+ const route=routes[url.pathname];
+ if(!route)return secureJson({error:"Not found"},404);
+ if(request.method!==route.method)return secureJson({error:"Method not allowed"},405);
  if(request.method!=="GET"&&request.headers.get("Origin")!==url.origin)return secureJson({error:"Same-origin request required"},403);
- if(!env.DEMO_CREDENTIALS||!env.CREDENTIALS_ENCRYPTION_KEY)return secureJson({error:"Secure credential storage is not configured"},503);
- if(url.pathname==="/credentials/status"&&request.method==="GET"){
-  const saved=await env.DEMO_CREDENTIALS.get("bybit-demo");
-  if(!saved)return secureJson({configured:false,exchange:"Bybit Demo",mode:"demo"});
-  try{
-   const value=await decryptCredentials(env,saved);
-   const healthy=Boolean(value&&typeof value.apiKey==="string"&&typeof value.apiSecret==="string"&&value.market==="linear"&&value.product==="USDT_PERPETUAL");
-   return secureJson({configured:healthy,exchange:"Bybit Demo",mode:"demo",storage:"encrypted",error:healthy?undefined:"Сохранённые данные ключа повреждены. Подключите ключ заново."});
-  }catch{return secureJson({configured:false,exchange:"Bybit Demo",mode:"demo",storage:"unreadable",error:"Не удалось расшифровать сохранённые ключи. Проверьте CREDENTIALS_ENCRYPTION_KEY; при смене ключа шифрования сохранённые ключи потребуется ввести заново."});}
- }
- if(url.pathname==="/credentials/remove"){
-  if(request.method!=="DELETE")return secureJson({error:"Method not allowed"},405);
-  await env.DEMO_CREDENTIALS.delete("bybit-demo");
-  return secureJson({ok:true,configured:false,message:"Bybit Demo credentials removed"});
- }
- if(url.pathname!=="/credentials/save")return secureJson({error:"Not found"},404);
- if(request.method!=="POST")return secureJson({error:"Method not allowed"},405);
- const declaredLength=Number(request.headers.get("Content-Length")||0);
- if(declaredLength>20000)return secureJson({error:"Request too large"},413);
- let raw,body;
- try{raw=await request.text();if(new TextEncoder().encode(raw).length>20000)return secureJson({error:"Request too large"},413);body=JSON.parse(raw);}catch{return secureJson({error:"Invalid JSON"},400)}
- if(!body||typeof body!=="object"||Array.isArray(body))return secureJson({error:"Invalid request body"},400);
- const apiKey=typeof body.apiKey==="string"?body.apiKey.trim():"";
- const apiSecret=typeof body.apiSecret==="string"?body.apiSecret.trim():"";
- if(!apiKey||!apiSecret||apiKey.length>256||apiSecret.length>16384||!/^[A-Za-z0-9_-]+$/.test(apiKey))return secureJson({error:"Проверьте API Key и API Secret / RSA Private Key."},400);
+ if(!env.CREDENTIALS_API_URL||!env.CREDENTIALS_SERVICE_TOKEN)return secureJson({error:"Сервис сохранения ключей не настроен. Нужны CREDENTIALS_API_URL и CREDENTIALS_SERVICE_TOKEN."},503);
+ let upstream;
  try{
-  const info=await bybitDemoRequest(apiKey,apiSecret,"/v5/user/query-api");
-  const permissions=info.permissions&&typeof info.permissions==="object"?info.permissions:{};
-  const contract=Array.isArray(permissions.ContractTrade)?permissions.ContractTrade:[];
-  const unexpected=Object.entries(permissions).filter(([name,values])=>Array.isArray(values)&&values.length>0&&name!=="ContractTrade");
-  if(Number(info.readOnly)!==0)return secureJson({error:"Нужен Demo API-ключ с разрешением Read-Write для торговли."},400);
-  if(unexpected.length)return secureJson({error:"Отклонено: ключ должен иметь только разрешения Futures Contract Trade. Лишние разрешения: "+unexpected.map(([name])=>name).join(", ")+"."},400);
-  if(!contract.includes("Order")||!contract.includes("Position")||contract.some(value=>!["Order","Position"].includes(value)))return secureJson({error:"Для USDT Perpetual Futures нужны только ContractTrade: Order и Position. Spot и другие рынки не поддерживаются."},400);
-  const encrypted=await encryptCredentials(env,{apiKey,apiSecret,market:"linear",product:"USDT_PERPETUAL",permissions:{contractTrade:["Order","Position"]},savedAt:Date.now(),keyType:apiSecret.includes("-----BEGIN")?"RSA":"HMAC"});
-  await env.DEMO_CREDENTIALS.put("bybit-demo",encrypted);
-  return secureJson({ok:true,configured:true,exchange:"Bybit Demo",market:"linear",product:"USDT Perpetual Futures",keyType:apiSecret.includes("-----BEGIN")?"RSA":"HMAC",permissions:{contractTrade:["Order","Position"]},withdrawals:false,message:"Ключ Bybit Demo проверен и сохранён в зашифрованном виде. Подтверждены права Contract Trade: Order и Position; Wallet/вывод не разрешены."});
- }catch(error){
-  const message=String(error&&error.message||"Не удалось проверить ключ через Bybit Demo");
-  const status=/Credential encryption|CREDENTIALS_ENCRYPTION_KEY|DEMO_CREDENTIALS/.test(message)?503:400;
-  return secureJson({error:message},status);
+  upstream=new URL(env.CREDENTIALS_API_URL);
+  if(upstream.protocol!=="https:"&&upstream.hostname!=="localhost"&&upstream.hostname!=="127.0.0.1")throw new Error("HTTPS required");
+ }catch{return secureJson({error:"CREDENTIALS_API_URL должен быть корректным HTTPS URL."},500);}
+ upstream.pathname=route.path;
+ upstream.search="";
+ const headers=new Headers({"Accept":"application/json","Authorization":"Bearer "+env.CREDENTIALS_SERVICE_TOKEN});
+ if(request.method==="POST")headers.set("Content-Type","application/json");
+ const init={method:route.method,headers,redirect:"manual",signal:AbortSignal.timeout(25000)};
+ if(request.method==="POST")init.body=request.body;
+ let response;
+ try{response=await fetch(new Request(upstream.toString(),init));}
+ catch(error){
+  const message=error&&error.name==="TimeoutError"?"Сервис проверки Bybit не ответил за 25 секунд.":"Не удалось связаться с сервисом проверки API-ключей.";
+  return secureJson({error:message},error&&error.name==="TimeoutError"?504:502);
  }
+ const body=await response.text();
+ const contentType=response.headers.get("content-type")||"application/json; charset=utf-8";
+ return secureResponse(body,response.status,{"content-type":contentType});
 }
 
 
@@ -148,19 +70,7 @@ export default {
   if(url.pathname==='/auth/login'&&request.method==='POST'){if(request.headers.get('Origin')!==url.origin)return secureJson({error:'Forbidden'},403);if(!env.APP_ACCESS_PASSWORD||!env.APP_SESSION_SECRET)return secureJson({error:'Authentication unavailable'},503);let b;try{b=await request.json()}catch{return secureJson({error:'Invalid request'},400)}const s=typeof b.password==='string'?b.password:'';if(s.length>256)return secureJson({error:'Invalid credentials'},401);const a=new Uint8Array(await crypto.subtle.digest('SHA-256',enc(s))),z=new Uint8Array(await crypto.subtle.digest('SHA-256',enc(env.APP_ACCESS_PASSWORD)));let d=0;for(let i=0;i<a.length;i++)d|=a[i]^z[i];if(d)return secureJson({error:'Invalid credentials'},401);const age=604800,t=await issue(env,Math.floor(Date.now()/1000)+age);return secureJson({ok:true},200,{'set-cookie':'site_session='+t+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+age})}
   if(url.pathname==='/auth/logout'&&request.method==='POST'){if(request.headers.get('Origin')!==url.origin)return secureJson({error:'Forbidden'},403);return secureJson({ok:true},200,{'set-cookie':'site_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'})}
   if(url.pathname==='/auth/session')return secureJson({authenticated:await valid(request,env)});
-  if(url.pathname.startsWith("/credentials/"))return credentialsRoute(request,env,url);
-  if(url.pathname==="/credentials/status"||url.pathname==="/credentials/save"){
-   if(!await valid(request,env))return secureJson({error:"Authentication required"},401);
-   if(url.pathname.endsWith("/status")&&request.method!=="GET")return secureJson({error:"Method not allowed"},405);
-   if(url.pathname.endsWith("/save")&&request.method!=="POST")return secureJson({error:"Method not allowed"},405);
-   if(!env.CREDENTIALS_API_URL)return secureJson({error:"Credential service is not connected yet."},503);
-   let upstream;try{upstream=new URL(env.CREDENTIALS_API_URL);}catch{return secureJson({error:"CREDENTIALS_API_URL is invalid."},500);}
-   upstream.pathname=url.pathname.endsWith("/status")?"/status":"/save";upstream.search="";
-   const headers=new Headers(request.headers);headers.delete("host");headers.delete("cf-connecting-ip");headers.delete("origin");headers.delete("cookie");
-   const init={method:request.method,headers,redirect:"manual"};
-   if(request.method!=="GET"&&request.method!=="HEAD")init.body=request.body;
-   return fetch(new Request(upstream.toString(),init));
-  }
+  if(url.pathname.startsWith("/credentials/"))return credentialsProxyRoute(request,env,url);
   if(url.pathname==="/health")return Response.json({ok:true,service:"algo-bot-site",backendConfigured:Boolean(env.BOT_API_URL)});
   if(url.pathname.startsWith("/api/v1/")){
    if(!await valid(request,env))return secureJson({error:"Authentication required"},401);
