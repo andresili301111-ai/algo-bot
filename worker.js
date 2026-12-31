@@ -177,7 +177,20 @@ async function demoMarket(symbol){
  let all=[m,h,f],quality=m.adx>=22&&m.volume>0&&m.volumeRatio>=1.2&&m.atrPct>=.0005&&m.atrPct<=.008&&m.bodyRatio>=.3,lt=all.every(x=>x.ema20>x.ema50&&x.ema50>x.ema200),st=all.every(x=>x.ema20<x.ema50&&x.ema50<x.ema200),lb=m.close>m.priorHigh+.1*m.atr&&m.closeLocation>=.7&&m.close-m.priorHigh<=1.5*m.atr,sb=m.close<m.priorLow-.1*m.atr&&m.closeLocation<=.3&&m.priorLow-m.close<=1.5*m.atr;
  return {m,book:{bids,asks},micro,long:quality&&lt&&m.roc3>.001&&m.rsi>=52&&m.rsi<=72&&lb&&micro.buyRatio>=.55&&micro.imbalance>=.05,short:quality&&st&&m.roc3<-.001&&m.rsi>=28&&m.rsi<=48&&sb&&micro.buyRatio<=.45&&micro.imbalance<=-.05};
 }
-async function demoSnapshot(c){let [w,p]=await Promise.all([bybitDemoPrivateGet(c,"/v5/account/wallet-balance",{accountType:"UNIFIED",coin:"USDT"}),bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",settleCoin:"USDT"})]);let a=(w.list||[])[0]||{},equity=Number(a.totalEquity),available=Number(a.totalAvailableBalance),positions=(p.list||[]).filter(x=>Number(x.size)>0);if(!Number.isFinite(equity)||equity<=0||!Number.isFinite(available)||available<0)throw new Error("Некорректный USDT equity/available balance.");return {equity,available,positions};}
+async function demoSnapshot(c){
+ const wallet=await bybitDemoPrivateGet(c,"/v5/account/wallet-balance",{accountType:"UNIFIED",coin:"USDT"});
+ let cursor="",positions=[],page=0;
+ do{
+  const params={category:"linear",settleCoin:"USDT",limit:200};if(cursor)params.cursor=cursor;
+  const result=await bybitDemoPrivateGet(c,"/v5/position/list",params);
+  positions.push(...(result.list||[]).filter(x=>Number(x.size)>0));
+  cursor=result.nextPageCursor||"";page++;
+ }while(cursor&&page<10);
+ if(cursor)throw new Error("Не удалось полностью прочитать все открытые USDT-позиции. Новые входы заблокированы.");
+ const a=(wallet.list||[])[0]||{},equity=Number(a.totalEquity),available=Number(a.totalAvailableBalance);
+ if(!Number.isFinite(equity)||equity<=0||!Number.isFinite(available)||available<0)throw new Error("Некорректный USDT equity/available balance.");
+ return {equity,available,positions};
+}
 async function demoDayPnl(c,positions){
  let d=new Date(),start=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()),cursor="",real=0;
  for(let page=0;page<20;page++){
