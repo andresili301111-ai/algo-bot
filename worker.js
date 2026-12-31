@@ -99,7 +99,7 @@ function encodeBybitQuery(params){
   .map(([k,v])=>encodeURIComponent(k)+"="+encodeURIComponent(String(v))).join("&");
 }
 async function bybitDemoPrivateGet(credentials,path,params={}){
- if(!/^\/v5\/(account|position)\/[a-z0-9/-]+$/.test(path))throw new Error("Недопустимый приватный endpoint.");
+ if(!/^\/v5\/(account|position|order)\/[a-z0-9/-]+$/.test(path))throw new Error("Недопустимый приватный endpoint.");
  const query=encodeBybitQuery(params), recvWindow="10000";
  for(let attempt=0;attempt<2;attempt++){
   const timestamp=String(Math.trunc(await bybitDemoServerTime()));
@@ -121,6 +121,96 @@ async function bybitDemoPrivateGet(credentials,path,params={}){
  }
  throw new Error("Bybit Demo не принял запрос после синхронизации времени.");
 }
+
+async function bybitDemoPrivatePost(c,path,body){
+ if(!["/v5/account/set-margin-mode","/v5/position/set-leverage","/v5/order/create","/v5/position/trading-stop"].includes(path))throw new Error("Недопустимый торговый endpoint.");
+ const payload=JSON.stringify(body),rw="10000";
+ for(let i=0;i<2;i++){
+  const ts=String(Math.trunc(await bybitDemoServerTime())),sig=await bybitSignature(c.apiSecret,ts+c.apiKey+rw+payload);
+  const headers={"X-BAPI-API-KEY":c.apiKey,"X-BAPI-TIMESTAMP":ts,"X-BAPI-RECV-WINDOW":rw,"X-BAPI-SIGN":sig,"X-BAPI-SIGN-TYPE":"2","Content-Type":"application/json","Accept":"application/json"};
+  let res;try{res=await fetch("https://api-demo.bybit.com"+path,{method:"POST",headers,body:payload,cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(12000)});}catch(e){throw new Error("Сетевая ошибка Bybit Demo: "+String(e.message||e));}
+  let d;try{d=await res.json();}catch{throw new Error("Некорректный ответ Bybit Demo.");}
+  if(!res.ok)throw new Error("Bybit Demo HTTP "+res.status+": "+String(d.retMsg||"ошибка"));
+  if(Number(d.retCode)===0)return d.result||{};
+  if(Number(d.retCode)===10002&&i===0)continue;
+  throw new Error("Bybit Demo отклонил торговый запрос ("+d.retCode+"): "+String(d.retMsg||"ошибка"));
+ }
+ throw new Error("Не удалось синхронизировать время Bybit.");
+}
+async function demoPublicGet(path,params={}){
+ const q=encodeBybitQuery(params);let r;
+ try{r=await fetch("https://api.bybit.com"+path+(q?"?"+q:""),{cache:"no-store",signal:AbortSignal.timeout(10000)});}catch(e){throw new Error("Публичный Bybit API недоступен: "+String(e.message||e));}
+ let d;try{d=await r.json();}catch{throw new Error("Некорректный публичный ответ Bybit.");}
+ if(!r.ok||Number(d.retCode)!==0)throw new Error("Публичный Bybit API: "+String(d.retMsg||r.status));
+ return d.result||{};
+}
+async function getDemoCredentials(env){
+ const raw=await env.DEMO_CREDENTIALS.get("bybit-demo");if(!raw)throw new Error("Сначала подключите Bybit Demo API Key.");
+ const c=await decryptCredentials(env,raw);
+ if(!c||c.market!=="linear"||c.product!=="USDT_PERPETUAL"||c.readOnly===true||!Array.isArray(c.permissions&&c.permissions.ContractTrade)||!c.permissions.ContractTrade.includes("Order")||!c.permissions.ContractTrade.includes("Position"))throw new Error("Для торговли нужны разрешения Contract Trade: Order и Position.");
+ return c;
+}
+const DEMO_SYMBOLS=["BTCUSDT","ETHUSDT"],DR={lev:100,risk:.005,day:.02,margin:.5,maxPos:2,maxStop:.003,minStop:.0005,atrMult:1.5,fee:.0006,slip:.0002,funding:.0003,spread:.0005,depth:3,liqBuffer:.2};
+async function demoState(env){try{return JSON.parse(await env.DEMO_CREDENTIALS.get("engine-state")||"{}");}catch{return {};}}
+async function putDemoState(env,s){await env.DEMO_CREDENTIALS.put("engine-state",JSON.stringify(s));}
+function ewm(v,p){if(v.length<p)return NaN;let x=v.slice(0,p).reduce((a,b)=>a+b,0)/p,k=2/(p+1);for(let i=p;i<v.length;i++)x=v[i]*k+x*(1-k);return x;}
+function rsiLast(v,p=14){if(v.length<=p)return NaN;let g=0,l=0;for(let i=1;i<=p;i++){let d=v[i]-v[i-1];g+=Math.max(d,0);l+=Math.max(-d,0);}g/=p;l/=p;for(let i=p+1;i<v.length;i++){let d=v[i]-v[i-1];g=(g*(p-1)+Math.max(d,0))/p;l=(l*(p-1)+Math.max(-d,0))/p;}return l===0?(g===0?50:100):100-100/(1+g/l);}
+function atrLast(c,p=14){if(c.length<p)return NaN;let t=c.map((x,i)=>i?Math.max(x.high-x.low,Math.abs(x.high-c[i-1].close),Math.abs(x.low-c[i-1].close)):x.high-x.low),v=t.slice(0,p).reduce((a,b)=>a+b,0)/p;for(let i=p;i<t.length;i++)v=(v*(p-1)+t[i])/p;return v;}
+function adxLast(c,p=14){let n=c.length;if(n<=2*p)return NaN;let tr=Array(n).fill(0),up=Array(n).fill(0),dn=Array(n).fill(0);for(let i=1;i<n;i++){let a=c[i].high-c[i-1].high,b=c[i-1].low-c[i].low;up[i]=a>b&&a>0?a:0;dn[i]=b>a&&b>0?b:0;tr[i]=Math.max(c[i].high-c[i].low,Math.abs(c[i].high-c[i-1].close),Math.abs(c[i].low-c[i-1].close));}let t=0,u=0,d=0;for(let i=1;i<=p;i++){t+=tr[i];u+=up[i];d+=dn[i];}let dx=[];for(let i=p;i<n;i++){if(i>p){t+=tr[i]-t/p;u+=up[i]-u/p;d+=dn[i]-d/p;}let a=t?100*u/t:0,b=t?100*d/t:0;dx[i]=a+b?100*Math.abs(a-b)/(a+b):0;}let first=2*p-1,v=dx.slice(p,first+1).reduce((a,b)=>a+b,0)/p;for(let i=first+1;i<n;i++)v=(v*(p-1)+dx[i])/p;return v;}
+function demoFrame(rows,interval){let dur=Number(interval)*60000,now=Date.now(),c=(rows||[]).map(r=>({time:+r[0],open:+r[1],high:+r[2],low:+r[3],close:+r[4],volume:+r[5]})).filter(x=>[x.time,x.open,x.high,x.low,x.close,x.volume].every(Number.isFinite)&&x.open>0&&x.low>0&&x.close>0&&x.high>=Math.max(x.open,x.close,x.low)&&x.low<=Math.min(x.open,x.close)&&x.volume>=0&&x.time+dur<=now).sort((a,b)=>a.time-b.time);if(c.length<220||now-c[c.length-1].time-dur>dur*2)throw new Error("Недостаточно свежих закрытых свечей "+interval+"m.");let v=c.map(x=>x.close),i=c.length-1,x=c[i],pr=c.slice(i-20,i),range=x.high-x.low,atr=atrLast(c),ema20=ewm(v,20),ema50=ewm(v,50),ema200=ewm(v,200),rsi=rsiLast(v),adx=adxLast(c),avg=c.slice(i-19,i+1).reduce((s,z)=>s+z.volume,0)/20;if(![atr,ema20,ema50,ema200,rsi,adx,avg].every(Number.isFinite)||avg<=0||range<=0)throw new Error("Индикаторы некорректны.");return {time:x.time,close:x.close,volume:x.volume,atr,atrPct:atr/x.close,ema20,ema50,ema200,rsi,adx,volumeRatio:x.volume/avg,priorHigh:Math.max(...pr.map(z=>z.high)),priorLow:Math.min(...pr.map(z=>z.low)),closeLocation:(x.close-x.low)/range,bodyRatio:Math.abs(x.close-x.open)/range,roc3:x.close/v[i-3]-1};}
+async function demoMarket(symbol){
+ let [a,b,c,book,trades]=await Promise.all([demoPublicGet("/v5/market/kline",{category:"linear",symbol,interval:"15",limit:250}),demoPublicGet("/v5/market/kline",{category:"linear",symbol,interval:"60",limit:250}),demoPublicGet("/v5/market/kline",{category:"linear",symbol,interval:"240",limit:250}),demoPublicGet("/v5/market/orderbook",{category:"linear",symbol,limit:50}),demoPublicGet("/v5/market/recent-trade",{category:"linear",symbol,limit:100})]);
+ let m=demoFrame(a.list,"15"),h=demoFrame(b.list,"60"),f=demoFrame(c.list,"240"),now=Date.now(),bids=(book.b||[]).map(x=>[+x[0],+x[1]]).filter(x=>x.every(Number.isFinite)&&x[0]>0&&x[1]>0).sort((x,y)=>y[0]-x[0]).slice(0,10),asks=(book.a||[]).map(x=>[+x[0],+x[1]]).filter(x=>x.every(Number.isFinite)&&x[0]>0&&x[1]>0).sort((x,y)=>x[0]-y[0]).slice(0,10),ts=+book.ts;
+ if(!bids.length||!asks.length||bids[0][0]>=asks[0][0]||!Number.isFinite(ts)||now-ts>15000||ts-now>5000)throw new Error("Стакан некорректен или устарел.");
+ let tr=(trades.list||[]).map(t=>({p:+t.price,s:+t.size,side:t.side,time:+t.time})).filter(t=>t.p>0&&t.s>0&&Number.isFinite(t.time)&&now-t.time<=60000&&(t.side==="Buy"||t.side==="Sell"));if(!tr.length)throw new Error("Нет свежих публичных сделок.");
+ let bd=bids.reduce((s,x)=>s+x[0]*x[1],0),ad=asks.reduce((s,x)=>s+x[0]*x[1],0),buy=tr.filter(x=>x.side==="Buy").reduce((s,x)=>s+x.p*x.s,0),sell=tr.filter(x=>x.side==="Sell").reduce((s,x)=>s+x.p*x.s,0),micro={bid:bids[0][0],ask:asks[0][0],spread:(asks[0][0]-bids[0][0])/((asks[0][0]+bids[0][0])/2),bidDepth:bd,askDepth:ad,imbalance:(bd-ad)/(bd+ad),buyRatio:buy/(buy+sell)};
+ if(!Number.isFinite(micro.imbalance)||!Number.isFinite(micro.buyRatio)||micro.spread>DR.spread)throw new Error("Спред/стакан не прошли риск-фильтр 0,05%.");
+ let all=[m,h,f],quality=m.adx>=22&&m.volume>0&&m.volumeRatio>=1.2&&m.atrPct>=.0005&&m.atrPct<=.008&&m.bodyRatio>=.3,lt=all.every(x=>x.ema20>x.ema50&&x.ema50>x.ema200),st=all.every(x=>x.ema20<x.ema50&&x.ema50<x.ema200),lb=m.close>m.priorHigh+.1*m.atr&&m.closeLocation>=.7&&m.close-m.priorHigh<=1.5*m.atr,sb=m.close<m.priorLow-.1*m.atr&&m.closeLocation<=.3&&m.priorLow-m.close<=1.5*m.atr;
+ return {m,book:{bids,asks},micro,long:quality&&lt&&m.roc3>.001&&m.rsi>=52&&m.rsi<=72&&lb&&micro.buyRatio>=.55&&micro.imbalance>=.05,short:quality&&st&&m.roc3<-.001&&m.rsi>=28&&m.rsi<=48&&sb&&micro.buyRatio<=.45&&micro.imbalance<=-.05};
+}
+async function demoSnapshot(c){let [w,p]=await Promise.all([bybitDemoPrivateGet(c,"/v5/account/wallet-balance",{accountType:"UNIFIED",coin:"USDT"}),bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",settleCoin:"USDT"})]);let a=(w.list||[])[0]||{},equity=Number(a.totalEquity),available=Number(a.totalAvailableBalance),positions=(p.list||[]).filter(x=>Number(x.size)>0);if(!Number.isFinite(equity)||equity<=0||!Number.isFinite(available)||available<0)throw new Error("Некорректный USDT equity/available balance.");return {equity,available,positions};}
+async function demoDayPnl(c,positions){let d=new Date(),start=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()),x=await bybitDemoPrivateGet(c,"/v5/position/closed-pnl",{category:"linear",startTime:start,endTime:Date.now(),limit:100}),real=(x.list||[]).reduce((s,p)=>s+Number(p.closedPnl||0),0);if(!Number.isFinite(real))throw new Error("Не удалось проверить дневной PnL.");return real+positions.reduce((s,p)=>s+Number(p.unrealisedPnl||0),0);}
+async function demoPreflight(c){
+ let info=await bybitDemoPrivateGet(c,"/v5/account/info",{}),mode=info.marginMode||info.margin_mode;if(mode!=="ISOLATED_MARGIN")throw new Error("Нужен Isolated Margin. Бот не меняет режим аккаунта автоматически.");
+ let s=await demoSnapshot(c);if(s.positions.some(p=>Number(p.positionIdx)!==0))throw new Error("Обнаружен Hedge Mode. Нужен One-Way Mode (positionIdx=0).");
+ for(let symbol of DEMO_SYMBOLS){let z=await demoPublicGet("/v5/market/instruments-info",{category:"linear",symbol}),it=(z.list||[])[0];if(!it||Number(it.leverageFilter&&it.leverageFilter.maxLeverage)<100)throw new Error(symbol+": плечо 100x недоступно.");await bybitDemoPrivatePost(c,"/v5/position/set-leverage",{category:"linear",symbol,buyLeverage:"100",sellLeverage:"100"});}
+ return {equity:s.equity,available:s.available,openPositions:s.positions.length};
+}
+async function demoExecute(c,env,b){
+ if(!DEMO_SYMBOLS.includes(b.symbol)||!["long","short"].includes(b.side)||!Number.isFinite(Number(b.candleStart)))throw new Error("Некорректный сигнал.");
+ let state=await demoState(env);if(!state.running)throw new Error("Торговый движок остановлен.");if(Date.now()-(Number(state.lastHeartbeat)||0)>120000){state.running=false;await putDemoState(env,state);throw new Error("Heartbeat Safari просрочен: новые входы остановлены.");}
+ let m=await demoMarket(b.symbol);if(m.m.time!==Number(b.candleStart)||!(b.side==="long"?m.long:m.short))throw new Error("Серверная перепроверка не подтвердила актуальный сигнал.");
+ let s=await demoSnapshot(c),day=await demoDayPnl(c,s.positions);if(day<=-s.equity*DR.day)throw new Error("Достигнут дневной лимит убытка 2%.");
+ if(s.positions.length>=DR.maxPos)throw new Error("Уже открыты две позиции.");if(s.positions.some(p=>p.symbol===b.symbol))throw new Error("По инструменту уже есть позиция.");if(s.positions.some(p=>Number(p.positionIdx)!==0))throw new Error("Обнаружен Hedge Mode.");
+ let allocated=s.positions.reduce((v,p)=>v+(Number(p.positionIM)>0?Number(p.positionIM):Number(p.positionValue)/100),0),budget=Math.max(0,s.equity*DR.margin-allocated),rawStop=m.m.atr*DR.atrMult/m.m.close;if(rawStop<DR.minStop||rawStop>DR.maxStop)throw new Error("ATR-stop distance вне 0,05–0,30%.");
+ let t=await demoPublicGet("/v5/market/tickers",{category:"linear",symbol:b.symbol}),fr=Number((t.list||[])[0]&&(t.list||[])[0].fundingRate),funding=Number.isFinite(fr)?Math.max(DR.funding,Math.abs(fr)):DR.funding,lossFrac=100*(DR.maxStop+2*(DR.fee+DR.slip)+funding),stake=Math.min(s.equity*DR.risk/lossFrac,budget,s.available);if(!Number.isFinite(stake)||stake<=0)throw new Error("Недостаточно маржинального бюджета.");
+ let notional=stake*100,tiers=await demoPublicGet("/v5/market/risk-limit",{category:"linear",symbol:b.symbol}),tier=(tiers.list||[]).map(x=>({max:+x.riskLimitValue,lev:+x.maxLeverage,mmr:+(x.maintenanceMarginRate??x.maintenanceMargin)})).filter(x=>Number.isFinite(x.max)&&Number.isFinite(x.lev)&&Number.isFinite(x.mmr)&&x.lev>=100&&x.mmr>=0&&x.mmr<.01).sort((a,b)=>a.max-b.max).find(x=>notional<=x.max);if(!tier)throw new Error("Нет подтверждённого risk tier с MMR и плечом 100x.");
+ if(m.micro.bidDepth<notional*3||m.micro.askDepth<notional*3)throw new Error("Глубина стакана меньше 3x размера ордера.");
+ let entry=m.m.close,dist=Math.min(m.m.atr*1.5,entry*.003),stop=b.side==="long"?entry-dist:entry+dist,liqMove=.01-tier.mmr;if(liqMove<=0)throw new Error("MMR несовместим с плечом 100x.");let liq=b.side==="long"?entry*(1-liqMove):entry*(1+liqMove),safe=b.side==="long"?liq+(entry-liq)*.2:liq-(liq-entry)*.2;if((b.side==="long"&&stop<=safe)||(b.side==="short"&&stop>=safe))throw new Error("Stop нарушает буфер ликвидации.");
+ let loss=notional*(dist/entry+2*(DR.fee+DR.slip)+funding);if(loss>s.equity*DR.risk*1.05)throw new Error("Расчётный убыток выше 0,5% equity.");
+ let ins=await demoPublicGet("/v5/market/instruments-info",{category:"linear",symbol:b.symbol}),it=(ins.list||[])[0],lot=it&&it.lotSizeFilter,pf=it&&it.priceFilter;if(!lot||!pf)throw new Error("Bybit не вернул lot/tick filters.");
+ let step=Number(lot.qtyStep),qtyN=Math.floor((notional/entry)/step)*step,qty=qtyN.toFixed(Math.min(12,(String(lot.qtyStep).split(".")[1]||"").length));if(qtyN<Number(lot.minOrderQty)||qtyN*entry<Number(lot.minNotionalValue||0))throw new Error("Объём ниже минимального ордера Bybit.");
+ let tick=Number(pf.tickSize),stopN=(b.side==="long"?Math.floor(stop/tick):Math.ceil(stop/tick))*tick,stopLoss=stopN.toFixed(Math.min(12,(String(pf.tickSize).split(".")[1]||"").length)),link=("ab"+b.symbol+(b.side==="long"?"L":"S")+Number(b.candleStart).toString(36)).slice(0,36);
+ let old=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link});if((old.list||[]).length)return {ok:true,duplicate:true,order:(old.list||[])[0].orderId,orderLinkId:link};
+ let orderBody={category:"linear",symbol:b.symbol,side:b.side==="long"?"Buy":"Sell",orderType:"Market",qty,positionIdx:0,orderLinkId:link,tpslMode:"Full",stopLoss,slTriggerBy:"MarkPrice"};
+ let order;try{order=await bybitDemoPrivatePost(c,"/v5/order/create",orderBody);}catch(e){let check=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link}).catch(()=>({list:[]}));if((check.list||[]).length)return {ok:true,recovered:true,order:(check.list||[])[0].orderId,orderLinkId:link};throw e;}
+ return {ok:true,environment:"BYBIT_DEMO",symbol:b.symbol,side:b.side,orderId:order.orderId,orderLinkId:link,qty,leverage:100,margin:stake,notional,stopLoss,estimatedStopLoss:loss,dayPnl:day};
+}
+async function demoTradingRoute(req,env,url){
+ if(!await valid(req,env))return secureJson({error:"Authentication required"},401);
+ if(req.method!=="GET"&&req.headers.get("Origin")!==url.origin)return secureJson({error:"Same-origin request required"},403);
+ try{
+  if(url.pathname==="/demo/status"&&req.method==="GET"){let s=await demoState(env);return secureJson({ok:true,environment:"BYBIT_DEMO",running:s.running===true,lastHeartbeat:s.lastHeartbeat||null,startedAt:s.startedAt||null});}
+  if(req.method!=="POST")return secureJson({error:"Method not allowed"},405);
+  let c=await getDemoCredentials(env);
+  if(url.pathname==="/demo/start"){let preflight=await demoPreflight(c),s={running:true,lastHeartbeat:Date.now(),startedAt:new Date().toISOString(),preflight};await putDemoState(env,s);return secureJson({ok:true,running:true,environment:"BYBIT_DEMO",risk:DR,preflight});}
+  if(url.pathname==="/demo/pause"){let s=await demoState(env);s.running=false;s.pausedAt=new Date().toISOString();await putDemoState(env,s);return secureJson({ok:true,running:false,message:"Новые входы остановлены; биржевые защитные стопы сохранены."});}
+  if(url.pathname==="/demo/heartbeat"){let s=await demoState(env);if(!s.running)return secureJson({error:"Движок остановлен."},409);s.lastHeartbeat=Date.now();await putDemoState(env,s);return secureJson({ok:true,lastHeartbeat:s.lastHeartbeat});}
+  if(url.pathname==="/demo/tick"){let b;try{b=await req.json();}catch{return secureJson({error:"Некорректный JSON."},400);}return secureJson(await demoExecute(c,env,b));}
+  return secureJson({error:"Not found"},404);
+ }catch(e){return secureJson({ok:false,error:String(e&&e.message||"Ошибка торгового движка.")},409);}
+}
+
 async function demoAccountRoute(request,env,url){
  if(!await valid(request,env))return secureJson({error:"Authentication required"},401);
  if(request.method!=="GET")return secureJson({error:"Method not allowed"},405);
@@ -220,6 +310,7 @@ export default {
   if(url.pathname==='/auth/login'&&request.method==='POST'){if(request.headers.get('Origin')!==url.origin)return secureJson({error:'Forbidden'},403);if(!env.APP_ACCESS_PASSWORD||!env.APP_SESSION_SECRET)return secureJson({error:'Authentication unavailable'},503);let b;try{b=await request.json()}catch{return secureJson({error:'Invalid request'},400)}const s=typeof b.password==='string'?b.password:'';if(s.length>256)return secureJson({error:'Invalid credentials'},401);const a=new Uint8Array(await crypto.subtle.digest('SHA-256',enc(s))),z=new Uint8Array(await crypto.subtle.digest('SHA-256',enc(env.APP_ACCESS_PASSWORD)));let d=0;for(let i=0;i<a.length;i++)d|=a[i]^z[i];if(d)return secureJson({error:'Invalid credentials'},401);const age=604800,t=await issue(env,Math.floor(Date.now()/1000)+age);return secureJson({ok:true},200,{'set-cookie':'site_session='+t+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+age})}
   if(url.pathname==='/auth/logout'&&request.method==='POST'){if(request.headers.get('Origin')!==url.origin)return secureJson({error:'Forbidden'},403);return secureJson({ok:true},200,{'set-cookie':'site_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'})}
   if(url.pathname==='/auth/session')return secureJson({authenticated:await valid(request,env)});
+  if(["/demo/start","/demo/pause","/demo/status","/demo/heartbeat","/demo/tick"].includes(url.pathname))return demoTradingRoute(request,env,url);
   if(url.pathname==="/demo/account"||url.pathname==="/demo/positions")return demoAccountRoute(request,env,url);
   if(url.pathname.startsWith("/credentials/"))return credentialsRoute(request,env,url);
   if(url.pathname==="/health")return Response.json({ok:true,service:"algo-bot-site",backendConfigured:Boolean(env.BOT_API_URL)});
@@ -233,7 +324,7 @@ export default {
    if(request.method!=="GET"&&request.method!=="HEAD")init.body=request.body;
    return fetch(new Request(upstream.toString(),init));
   }
-  if(url.pathname==="/"||url.pathname==="/index.html"){if(!await valid(request,env))return secureResponse(LOGIN_HTML,200,{"content-type":"text/html; charset=utf-8"});return secureResponse(HTML,200,{"content-type":"text/html; charset=utf-8"});}
+  if(url.pathname==="/"||url.pathname==="/index.html"){if(!await valid(request,env))return secureResponse(LOGIN_HTML,200,{"content-type":"text/html; charset=utf-8"});return Response.redirect(new URL("/browser-engine/",url),302);}
   return new Response("Not found",{status:404});
  }
 };
