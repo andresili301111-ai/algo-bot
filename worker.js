@@ -79,33 +79,45 @@ async function credentialsRoute(request,env,url){
  if(request.method!=="GET"&&request.headers.get("Origin")!==url.origin)return secureJson({error:"Same-origin request required"},403);
  if(!env.DEMO_CREDENTIALS||!env.CREDENTIALS_ENCRYPTION_KEY)return secureJson({error:"Secure credential storage is not configured"},503);
  if(url.pathname==="/credentials/status"&&request.method==="GET"){
-  const configured=Boolean(await env.DEMO_CREDENTIALS.get("bybit-demo"));
-  return secureJson({configured,exchange:"Bybit Demo",mode:"demo"});
+  const saved=await env.DEMO_CREDENTIALS.get("bybit-demo");
+  if(!saved)return secureJson({configured:false,exchange:"Bybit Demo",mode:"demo"});
+  try{
+   const value=await decryptCredentials(env,saved);
+   const healthy=Boolean(value&&typeof value.apiKey==="string"&&typeof value.apiSecret==="string"&&value.market==="linear"&&value.product==="USDT_PERPETUAL");
+   return secureJson({configured:healthy,exchange:"Bybit Demo",mode:"demo",storage:"encrypted",error:healthy?undefined:"Сохранённые данные ключа повреждены. Подключите ключ заново."});
+  }catch{return secureJson({configured:false,exchange:"Bybit Demo",mode:"demo",storage:"unreadable",error:"Не удалось расшифровать сохранённые ключи. Проверьте CREDENTIALS_ENCRYPTION_KEY; при смене ключа шифрования сохранённые ключи потребуется ввести заново."});}
  }
- if(url.pathname==="/credentials/remove"&&request.method==="DELETE"){
+ if(url.pathname==="/credentials/remove"){
+  if(request.method!=="DELETE")return secureJson({error:"Method not allowed"},405);
   await env.DEMO_CREDENTIALS.delete("bybit-demo");
   return secureJson({ok:true,configured:false,message:"Bybit Demo credentials removed"});
  }
  if(url.pathname!=="/credentials/save")return secureJson({error:"Not found"},404);
  if(request.method!=="POST")return secureJson({error:"Method not allowed"},405);
- const length=Number(request.headers.get("Content-Length")||0);
- if(length>20000)return secureJson({error:"Request too large"},413);
- let body;try{body=await request.json()}catch{return secureJson({error:"Invalid JSON"},400)}
+ const declaredLength=Number(request.headers.get("Content-Length")||0);
+ if(declaredLength>20000)return secureJson({error:"Request too large"},413);
+ let raw,body;
+ try{raw=await request.text();if(new TextEncoder().encode(raw).length>20000)return secureJson({error:"Request too large"},413);body=JSON.parse(raw);}catch{return secureJson({error:"Invalid JSON"},400)}
+ if(!body||typeof body!=="object"||Array.isArray(body))return secureJson({error:"Invalid request body"},400);
  const apiKey=typeof body.apiKey==="string"?body.apiKey.trim():"";
  const apiSecret=typeof body.apiSecret==="string"?body.apiSecret.trim():"";
  if(!apiKey||!apiSecret||apiKey.length>256||apiSecret.length>16384||!/^[A-Za-z0-9_-]+$/.test(apiKey))return secureJson({error:"Проверьте API Key и API Secret / RSA Private Key."},400);
  try{
   const info=await bybitDemoRequest(apiKey,apiSecret,"/v5/user/query-api");
-  const permissions=info.permissions||{};
+  const permissions=info.permissions&&typeof info.permissions==="object"?info.permissions:{};
   const contract=Array.isArray(permissions.ContractTrade)?permissions.ContractTrade:[];
-  const unexpected=Object.entries(permissions).filter(([name,values])=>name!=="ContractTrade"&&Array.isArray(values)&&values.length>0);
+  const unexpected=Object.entries(permissions).filter(([name,values])=>Array.isArray(values)&&values.length>0&&name!=="ContractTrade");
   if(Number(info.readOnly)!==0)return secureJson({error:"Нужен Demo API-ключ с разрешением Read-Write для торговли."},400);
   if(unexpected.length)return secureJson({error:"Отклонено: ключ должен иметь только разрешения Futures Contract Trade. Лишние разрешения: "+unexpected.map(([name])=>name).join(", ")+"."},400);
   if(!contract.includes("Order")||!contract.includes("Position")||contract.some(value=>!["Order","Position"].includes(value)))return secureJson({error:"Для USDT Perpetual Futures нужны только ContractTrade: Order и Position. Spot и другие рынки не поддерживаются."},400);
-  const encrypted=await encryptCredentials(env,{apiKey,apiSecret,market:"linear",product:"USDT_PERPETUAL",permissions:{contractTrade:contract},savedAt:Date.now()});
+  const encrypted=await encryptCredentials(env,{apiKey,apiSecret,market:"linear",product:"USDT_PERPETUAL",permissions:{contractTrade:["Order","Position"]},savedAt:Date.now(),keyType:apiSecret.includes("-----BEGIN")?"RSA":"HMAC"});
   await env.DEMO_CREDENTIALS.put("bybit-demo",encrypted);
-  return secureJson({ok:true,configured:true,exchange:"Bybit Demo",market:"linear",product:"USDT Perpetual Futures",permissions:{contractTrade:contract},withdrawals:false,message:"Ключ Bybit Demo Futures (USDT Perpetual) проверен и сохранён в зашифрованном виде. Разрешения Wallet/вывода отсутствуют."});
- }catch(error){return secureJson({error:error.message||"Не удалось проверить ключ через Bybit Demo"},400)}
+  return secureJson({ok:true,configured:true,exchange:"Bybit Demo",market:"linear",product:"USDT Perpetual Futures",keyType:apiSecret.includes("-----BEGIN")?"RSA":"HMAC",permissions:{contractTrade:["Order","Position"]},withdrawals:false,message:"Ключ Bybit Demo проверен и сохранён в зашифрованном виде. Подтверждены права Contract Trade: Order и Position; Wallet/вывод не разрешены."});
+ }catch(error){
+  const message=String(error&&error.message||"Не удалось проверить ключ через Bybit Demo");
+  const status=/Credential encryption|CREDENTIALS_ENCRYPTION_KEY|DEMO_CREDENTIALS/.test(message)?503:400;
+  return secureJson({error:message},status);
+ }
 }
 
 
