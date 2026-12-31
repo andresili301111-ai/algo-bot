@@ -110,7 +110,7 @@ function evaluateSignals(m15, h1, h4, micro) {
   const shortFlow = micro.aggressiveBuyRatio <= 0.45 && micro.imbalance <= -0.05;
   const long = quality && longTrend && longMom && longBreak && longFlow;
   const short = quality && shortTrend && shortMom && shortBreak && shortFlow;
-  return { long, short, reason: long || short ? "Сигнал подтверждён локально; Worker повторно проверяет рынок и риск перед ордером." : "Условия исследовательского фильтра не совпали." };
+  return { long, short, reason: long || short ? "Сигнал подтверждён локально; Worker повторно проверяет рынок и риск перед ордером." : "Условия стратегии не совпали." };
 }
 if (typeof window !== "undefined") Object.assign(window, { ema, rsi, atr, adx, analyzeCandles, analyzeMicrostructure, evaluateSignals });
 if (typeof module !== "undefined") module.exports = { ema, rsi, atr, adx, analyzeCandles, analyzeMicrostructure, evaluateSignals };
