@@ -47,5 +47,9 @@ assert.equal(core.evaluateSignals(null, null, null, micro).long, false);
   for (const forbidden of ["/v5/order/create", "localStorage", "sessionStorage", "X-BAPI-API-KEY", "/v5/order/cancel", "/v5/order/amend"])
     assert(!source.includes(forbidden), "read-only boundary violated: " + forbidden);
   assert(!source.includes("bybit-private"));
+  const page = fs.readFileSync(path.join(__dirname, "../browser-engine/index.html"), "utf8");
+  assert(!page.includes("credentials-form"), "read-only browser page must not expose API credential fields");
+  assert(!page.includes("credentials.js"), "read-only browser page must not load private credential code");
+  assert(page.includes("PUBLIC") || page.includes("public"), "browser page should clearly identify public-data-only operation");
   console.log("browser engine OK: indicator validation, public market data, freshness guards and read-only boundary");
 })().catch(error => { console.error(error); process.exitCode = 1; });
