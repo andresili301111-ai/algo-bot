@@ -21,12 +21,12 @@ pre{border:1px solid #444;padding:12px;white-space:pre-wrap;word-break:break-wor
 </div>
 <section aria-labelledby="credentials-heading">
   <h2 id="credentials-heading">Bybit Demo Futures · USDT Perpetual</h2>
-  <p>Ключи проверяются через Bybit Demo API и сохраняются на сервере в зашифрованном виде. Разрешены только Contract Trade: Order и Position. Spot, Wallet, переводы и вывод должны быть отключены.</p>
+  <p>Ключи проверяются через Bybit Demo API и сохраняются в закрытом файле сервера. Разрешены только Contract Trade: Order и Position. Spot, Wallet, переводы и вывод должны быть отключены.</p>
   <form id="credentials-form">
     <label for="api-key">API Key</label>
     <input id="api-key" name="apiKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="256">
-    <label for="api-secret">API Secret или RSA Private Key</label>
-    <textarea id="api-secret" name="apiSecret" autocomplete="off" required maxlength="16384" rows="3" placeholder="HMAC Secret или PEM Private Key"></textarea>
+    <label for="api-secret">API Secret (HMAC)</label>
+    <textarea id="api-secret" name="apiSecret" autocomplete="off" required maxlength="256" rows="3" placeholder="Системный HMAC API Secret из Demo Trading"></textarea>
     <button id="toggle-secret" type="button">Показать Secret</button>
     <button id="credentials-submit" type="submit">Проверить и сохранить ключи</button>
     <button id="remove-credentials" type="button" class="danger" hidden>Удалить сохранённые ключи</button>
