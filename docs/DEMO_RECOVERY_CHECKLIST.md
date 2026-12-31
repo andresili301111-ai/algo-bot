@@ -1,8 +1,10 @@
 # Demo recovery and order-safety checklist
 
+> **Legacy document.** This checklist applies only to the separate Docker/Freqtrade runtime in this repository. The active Algo Bot runtime is the Cloudflare Worker with a Safari browser scanner; it does not use the Freqtrade SQLite database or VPS process. Do not use this document as proof that the active browser runtime has restart recovery.
+
 ## What the repository currently relies on
 
-Algo Bot uses Freqtrade as its only trading runtime. It must not add a second
+The legacy Docker profile uses Freqtrade as its trading runtime. It is not the active Cloudflare/Safari runtime. It must not add a second
 order manager or a parallel exchange-reconciliation engine. Trade persistence
 is configured through Freqtrade's SQLite database at
 `/freqtrade/user_data/trades.sqlite`; the database is stored under the mounted
