@@ -309,10 +309,12 @@ async function closeDemoPosition(c,env,position,reason){
 async function manageDemoPositions(c,env){
  let state=await demoState(env),owned=state.botPositions||{},symbols=Object.keys(owned);
  if(!symbols.length)return [];
- const snapshot=await demoSnapshot(c),openBySymbol=new Map(snapshot.positions.map(p=>[p.symbol,p]));
- const actions=[];
+ let snapshot;
+ try{snapshot=await demoSnapshot(c);}catch(error){state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);throw new Error("Данные аккаунта недоступны: торговля остановлена. Биржевые Stop Loss остаются активными. "+String(error.message||error));}
+ const openBySymbol=new Map(snapshot.positions.map(p=>[p.symbol,p])),actions=[];
+ state.cooldowns=state.cooldowns||{};
  for(const symbol of symbols){
-  if(!openBySymbol.has(symbol)){delete owned[symbol];}
+  if(!openBySymbol.has(symbol)){delete owned[symbol];state.cooldowns[symbol]=Date.now();}
  }
  state.botPositions=owned;await putDemoState(env,state);
  const positions=snapshot.positions.filter(p=>owned[p.symbol]);
