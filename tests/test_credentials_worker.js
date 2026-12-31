@@ -109,6 +109,15 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     assert.equal(signedRequestChecked, true);
     assert.equal(values.has("bybit-demo"), true);
     assert(!values.get("bybit-demo").includes(apiSecret), "secret must be encrypted in KV");
+    const prematureOrder = await worker.fetch(new Request("https://bot.example/demo/tick", {
+      method: "POST",
+      headers: { Origin: "https://bot.example", Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ symbol: "BTCUSDT", side: "long", candleStart: Date.now() })
+    }), env);
+    const prematureBody = await prematureOrder.json();
+    assert.equal(prematureOrder.status, 409);
+    assert.match(prematureBody.error, /остановлен/i, "orders must be blocked until explicit Start");
+
 
     const status = await worker.fetch(new Request("https://bot.example/credentials/status", {
       headers: { Cookie: cookie }
