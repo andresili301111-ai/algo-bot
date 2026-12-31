@@ -314,7 +314,9 @@ async function credentialsRoute(request,env,url){
   try{
    const value=await decryptCredentials(env,saved);
    const healthy=Boolean(value&&typeof value.apiKey==="string"&&typeof value.apiSecret==="string"&&value.market==="linear"&&value.product==="USDT_PERPETUAL");
-   return secureJson({configured:healthy,exchange:"Bybit Demo",mode:"demo",engineConfigured:true,storage:"encrypted",error:healthy?undefined:"Сохранённые данные ключа повреждены. Подключите ключ заново."});
+   const withdrawPermission=hasWithdrawPermission(value&&value.permissions);
+   const futuresTradeAvailable=healthy&&!value.readOnly&&!withdrawPermission&&Array.isArray(value.permissions&&value.permissions.ContractTrade)&&value.permissions.ContractTrade.includes("Order")&&value.permissions.ContractTrade.includes("Position");
+   return secureJson({configured:healthy,exchange:"Bybit Demo",mode:"demo",engineConfigured:true,futuresTradeAvailable,withdrawPermission,storage:"encrypted",error:healthy?undefined:"Сохранённые данные ключа повреждены. Подключите ключ заново."});
   }catch{return secureJson({configured:false,exchange:"Bybit Demo",mode:"demo",engineConfigured:true,storage:"unreadable",error:"Не удалось расшифровать сохранённые ключи. Проверьте CREDENTIALS_ENCRYPTION_KEY; при его смене ключи потребуется ввести заново."});}
  }
  if(url.pathname==="/credentials/remove"){
