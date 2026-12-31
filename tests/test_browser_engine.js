@@ -21,6 +21,10 @@ assert.equal(core.analyzeMicrostructure({ bids: [], asks: [], timestamp: now }, 
 assert.equal(core.analyzeMicrostructure({ ...book, timestamp: now - 16000 }, trades, now).valid, false);
 assert.equal(core.analyzeMicrostructure(book, [{ ...trades[0], timestamp: now - 61000 }], now).valid, false);
 assert.equal(core.evaluateSignals(null, null, null, micro).long, false);
+const validFrame = { valid: true, ema20: 3, ema50: 2, ema200: 1, adx: 30, volume: 10, volumeRatio: 2, atrPct: 0.001, bodyRatio: 0.5, close: 110, priorHigh: 100, priorLow: 90, atr: 1, closeLocation: 0.8, roc3: 0.01, rsi: 60 };
+const validMicro = { valid: true, spreadPct: 0.0004, aggressiveBuyRatio: 0.7, imbalance: 0.2 };
+assert.equal(core.evaluateSignals(validFrame, validFrame, validFrame, validMicro).long, true);
+assert.match(core.evaluateSignals(validFrame, validFrame, validFrame, { ...validMicro, spreadPct: 0.0006 }).reason, /0,05%/);
 (async () => {
   const response = await bybit.fetchKlines("BTCUSDT", "15", 2, async url => {
     assert.match(url, /category=linear/);
