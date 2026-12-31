@@ -13,7 +13,7 @@ const toB64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
 async function credentialKey(env){
  if(!env.CREDENTIALS_ENCRYPTION_KEY)throw new Error("CREDENTIALS_ENCRYPTION_KEY is not configured");
  const raw=bytesFromB64(env.CREDENTIALS_ENCRYPTION_KEY);
- if(raw.length!==32)throw new Error("CREDENTIALS_ENCRYPTION_KEY must be base64-encoded 32-byte key");
+ if(![16,24,32].includes(raw.length))throw new Error("CREDENTIALS_ENCRYPTION_KEY must be base64-encoded 16-, 24- or 32-byte AES key");
  return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,["encrypt","decrypt"]);
 }
 async function encryptCredentials(env,value){
