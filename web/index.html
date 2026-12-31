@@ -21,7 +21,7 @@ pre{border:1px solid #444;padding:12px;white-space:pre-wrap;word-break:break-wor
 </div>
 <section aria-labelledby="credentials-heading">
   <h2 id="credentials-heading">Bybit Demo Futures · USDT Perpetual</h2>
-  <p>Ключи проверяются через Bybit Demo API и сохраняются в зашифрованном хранилище Cloudflare. Набор разрешений ключа не ограничивается. Торговый движок использует только USDT Perpetual Futures.</p>
+  <p>УСТАРЕВШАЯ Docker-версия: ключи записываются в локальный JSON-файл (не шифруются Cloudflare); права ключа этим интерфейсом не проверяются. Отключите Withdraw вручную. Не запускайте этот интерфейс параллельно с текущим Cloudflare/Safari движком.</p>
   <form id="credentials-form">
     <label for="api-key">API Key</label>
     <input id="api-key" name="apiKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="256">
