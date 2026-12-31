@@ -210,12 +210,13 @@ async function ensureDemoStop(c,env,symbol,side,stopLoss,orderLinkId){
   if(order&&order.orderStatus==="Filled")throw new Error("Bybit подтвердил исполнение, но позиция пока не появилась в API. Stop Loss был отправлен вместе с ордером; движок остановлен, проверьте позицию в Demo.");
   throw new Error("Не удалось подтвердить позицию после ордера. Движок остановлен.");
  }
- if(Number(position.stopLoss)>0)return true;
+ const stopMatches=value=>Number.isFinite(Number(value))&&Math.abs(Number(value)-Number(stopLoss))<=Math.max(1e-8,Math.abs(Number(stopLoss))*1e-8);
+ if(stopMatches(position.stopLoss))return true;
  try{
   await bybitDemoPrivatePost(c,"/v5/position/trading-stop",{category:"linear",symbol,positionIdx:0,tpslMode:"Full",stopLoss,slTriggerBy:"MarkPrice"});
   const verify=await bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",symbol});
   const p=(verify.list||[]).find(x=>Number(x.size)>0&&Number(x.positionIdx)===0);
-  if(p&&Number(p.stopLoss)>0)return true;
+  if(p&&stopMatches(p.stopLoss))return true;
  }catch(e){}
  const state=await demoState(env);state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);
  try{
