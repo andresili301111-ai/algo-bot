@@ -26,7 +26,8 @@ async function scan() {
         const micro = window.analyzeMicrostructure(confirmation.book, confirmation.trades);
         const signal = window.evaluateSignals(m15, h1, h4, micro);
         if(tradingEnabled){
-          await tradingRequest("heartbeat",{});
+          const heartbeat=await tradingRequest("heartbeat",{});
+          if(heartbeat.managed&&heartbeat.managed.length)reports.push("УПРАВЛЕНИЕ ПОЗИЦИЯМИ: "+JSON.stringify(heartbeat.managed));
           const side=signal.long?"long":signal.short?"short":null;
           if(side){
             try{
