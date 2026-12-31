@@ -154,7 +154,8 @@ function hasWithdrawPermission(permissions){
 async function getDemoCredentials(env){
  const raw=await env.DEMO_CREDENTIALS.get("bybit-demo");if(!raw)throw new Error("Сначала подключите Bybit Demo API Key.");
  const c=await decryptCredentials(env,raw);
- if(!c||c.market!=="linear"||c.product!=="USDT_PERPETUAL"||c.readOnly===true||hasWithdrawPermission(c.permissions)||!Array.isArray(c.permissions&&c.permissions.ContractTrade)||!c.permissions.ContractTrade.includes("Order")||!c.permissions.ContractTrade.includes("Position"))throw new Error("Для торговли нужны разрешения Contract Trade: Order и Position.");
+ if(c&&hasWithdrawPermission(c.permissions))throw new Error("API-ключ имеет разрешение Withdraw. Отключите вывод средств в разрешениях ключа.");
+ if(!c||c.market!=="linear"||c.product!=="USDT_PERPETUAL"||c.readOnly===true||!Array.isArray(c.permissions&&c.permissions.ContractTrade)||!c.permissions.ContractTrade.includes("Order")||!c.permissions.ContractTrade.includes("Position"))throw new Error("Для торговли нужны разрешения Contract Trade: Order и Position.");
  return c;
 }
 const DEMO_SYMBOLS=["BTCUSDT","ETHUSDT"],DR={lev:100,risk:.005,day:.02,margin:.5,maxPos:2,maxStop:.003,minStop:.0005,atrMult:1.5,fee:.0006,slip:.0002,funding:.0003,spread:.0005,depth:3,liqBuffer:.2};
