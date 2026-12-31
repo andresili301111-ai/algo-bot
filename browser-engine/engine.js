@@ -11,6 +11,7 @@ async function tradingRequest(path,body){
   return data;
 }
 window.setTradingEnabled=value=>{tradingEnabled=value===true;if(tradingEnabled&&!running)start();if(!tradingEnabled&&running)stop();};
+window.isTradingEnabled=()=>tradingEnabled;
 window.triggerTradingScan=()=>{if(tradingEnabled)scan();};
 async function scan() {
   if (scanning) return;
