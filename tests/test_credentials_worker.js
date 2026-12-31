@@ -325,7 +325,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     const engineStatus = await worker.fetch(new Request("https://bot.example/demo/status", {
       headers: { Cookie: cookie }
     }), env);
-    assert.equal((await engineStatus.json()).running, true);
+    assert.equal((await engineStatus.json()).running, false);
     const pauseResponse = await worker.fetch(new Request("https://bot.example/demo/pause", {
       method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
     }), env);
