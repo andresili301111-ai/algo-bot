@@ -1,44 +1,42 @@
 # algo-bot
 
-Freqtrade + Bybit Futures Demo, одна стратегия TrendStrategy и минимальный Web UI. Проект не должен подключаться к реальному торговому аккаунту.
+## Активная архитектура
 
-## Требования
+Текущая рабочая версия — **Cloudflare Worker + браузерный движок в Safari**. Это не Freqtrade-сервер и не VPS.
 
-- Docker Engine и Docker Compose на VPS.
-- Отдельные API key/secret из Bybit Demo Trading.
-- API-ключ с правами чтения и торговли, без права вывода средств.
-- Доступ к сайту управления только через парольную защиту сайта / приватный туннель.
+- Safari загружает публичные рыночные данные Bybit и вычисляет сигналы для BTCUSDT и ETHUSDT.
+- Worker на серверной стороне повторно проверяет сигнал, баланс, позиции, риск, плечо и режим маржи; только Worker подписывает приватные запросы и отправляет ордера.
+- Ключи Bybit Demo шифруются AES-GCM и хранятся в Cloudflare KV. Секреты не возвращаются браузеру.
+- Разрешён только **Bybit Demo USDT Perpetual Futures**. Live Trading не реализован как разрешённый режим.
+- Перед запуском нужны Contract Trade: Order и Position; Withdraw должен быть отключён.
+- Стратегия детерминированная, без ML. Никакая LLM не принимает торговые решения.
+- Запуск происходит только после нажатия «Запустить». Пауза останавливает новые входы; биржевые Stop Loss продолжают действовать.
+- Safari может приостановить вкладку в фоне или при блокировке экрана. Поэтому эта архитектура **не гарантирует работу 24/7**.
 
-## Текущая конфигурация
+Параметры действующего Worker: 100x без автоматического снижения плеча, isolated margin, One-Way mode, риск до 0.5% equity на сделку, дневной лимит 2%, совокупная маржа до 50% equity, максимум две позиции. Если обязательная проверка не проходит, вход блокируется.
 
-- Биржа: Bybit Demo.
-- Рынок: USDT Perpetual Futures, BTCUSDT и ETHUSDT.
-- Маржа: isolated.
-- Плечо: строго 100x; если биржа не подтверждает 100x для пары/уровня позиции, вход запрещён.
-- ML: пока отсутствует; сигналы формируются детерминированными правилами.
-- Максимальный общий бюджет маржи: 50% equity по всем открытым позициям.
-- Отдельный риск-лимит: 0.5% equity на сделку по оценке стопа и расходов; дневной лимит 2%.
-- Одновременно: максимум две позиции, не более одной на пару.
+## Запуск и подключение
 
-50% — это верхний предел общего выделенного залога, а не требование потратить все 50% в каждой сделке. Размер позиции дополнительно уменьшается так, чтобы расчётный убыток до стопа, комиссии, проскальзывание и резерв funding укладывались в отдельный лимит риска. При маленьком балансе или слишком большом минимальном ордере бот пропустит сделку.
+1. Откройте [Algo Bot](https://algo-bot-site.fernjs44.workers.dev).
+2. Войдите через пароль доступа сайта.
+3. Создайте API Key и API Secret именно в Bybit Demo Trading.
+4. Введите ключи на сайте. Не отправляйте их в чат и не добавляйте в Git.
+5. Убедитесь, что интерфейс подтвердил доступ к Futures Demo и отсутствие Withdraw.
+6. Нажмите «Запустить». До этого момента Worker не должен размещать новые ордера.
 
-## Настройка и запуск
+Рабочий Worker: `algo-bot-site`, конфигурация в `wrangler.toml`. GitHub Actions сначала выполняет CI; деплой на Cloudflare запускается после успешного CI на `main`. Для деплоя нужен GitHub Actions secret `CLOUDFLARE_API_TOKEN`; workflow использует `wrangler deploy --keep-vars`, чтобы сохранить удалённые секреты.
 
-1. Создайте отдельные API keys именно в Bybit Demo Trading. Не используйте ключи реального аккаунта.
-2. В настройках ключа включите чтение и торговые разрешения, отключите вывод средств. Ограничьте ключ IP-адресом VPS, если Bybit позволяет это для Demo.
-3. Скопируйте `.env.example` в `.env` и заполните пароль Freqtrade API и случайный JWT secret. Сгенерировать JWT secret можно командой `openssl rand -hex 32`.
-4. Запустите `docker compose up -d`.
-5. Откройте защищённый сайт и перейдите на `/browser-engine/`. Введите API Key и API Secret и нажмите «Проверить и сохранить ключи».
-6. Сервер проверит доступ к Bybit Demo через запрос баланса, сохранит приватную конфигурацию `user_data/credentials.json` с правами файла 0600 и запустит Freqtrade либо перезагрузит его конфигурацию.
-7. Проверяйте, что сайт остаётся за парольной защитой. Порт интерфейса привязан только к localhost; не публикуйте его напрямую в интернет.
+## Граница проверки
 
-Ключи не передаются в Git и не возвращаются браузеру. Файл `user_data/credentials.json` исключён из Git и защищён правами 0600. Это защита на уровне файловой системы сервера, а не шифрование файла на диске. Сервис проверки не размещает ордера; он только проверяет доступ к балансу Bybit Demo.
+CI проверяет синтаксис, Python/JavaScript тесты, сценарии Worker с подменёнными ответами Bybit и совместимость legacy Freqtrade-стратегии. Это **не** означает, что пользовательские ключи проверены, что на аккаунте уже выставлялись реальные Demo-ордера или что стратегия прибыльна. Реальное исполнение на Bybit Demo, частичные исполнения, рестарт Safari и длительная работа требуют отдельной проверки.
 
-Пока ключи не введены, контейнер Freqtrade ждёт приватную конфигурацию и не запускает торговый процесс. При повторном сохранении ключей работающий движок получает команду `reload_config`.
+## Legacy Freqtrade runtime
 
-Каталог `user_data` должен быть доступен контейнерам для записи. Не удаляйте `user_data/credentials.json`, пока движок работает.
+Каталоги `user_data/`, `credentials-service/`, `web/`, `docker/` и `docker-compose.yml` содержат старую альтернативную серверную реализацию. Она не является частью текущего Cloudflare/Safari торгового контура. Все Docker-сервисы помещены в профиль `legacy-freqtrade`; обычная команда `docker compose up` их не запускает.
 
-## Математические модули
+**Не запускайте legacy Freqtrade параллельно с браузерным Worker-движком на одном Bybit Demo аккаунте:** это два независимых контура исполнения, которые могут открыть конкурирующие позиции. Если нужно отдельно исследовать старую реализацию, запускайте её осознанно с `--profile legacy-freqtrade` и на отдельном Demo аккаунте.
+
+## Legacy Freqtrade: математические модули
 
 - Trend & Momentum: EMA20/50/200, ADX, RSI, ROC и составные trend/momentum scores.
 - False-breakout filter: закрытие за предыдущим 20-свечным диапазоном, подтверждение объёмом, положением закрытия и размером тела свечи.
@@ -60,18 +58,18 @@ python -m pytest -q tests
 node tests/test_web.js
 node tests/test_browser_engine.js
 docker compose config
-docker compose run --rm freqtrade list-strategies --strategy-path user_data/strategies --config user_data/config.json
+docker compose --profile legacy-freqtrade run --rm freqtrade list-strategies --strategy-path user_data/strategies --config user_data/config.json
 ```
 
 Для загрузки исторических данных и бэктеста используется отдельный конфиг `user_data/backtest.json`:
 
 ```bash
-docker compose run --rm freqtrade download-data --config user_data/config.json --config user_data/backtest.json --timeframes 15m --timerange 20250101- --dl-trades
-docker compose run --rm freqtrade backtesting --config user_data/config.json --config user_data/backtest.json --strategy TrendStrategy --timerange 20250201-
-docker compose run --rm freqtrade lookahead-analysis --config user_data/config.json --config user_data/backtest.json --strategy TrendStrategy --timerange 20250201-
+docker compose --profile legacy-freqtrade run --rm freqtrade download-data --config user_data/config.json --config user_data/backtest.json --timeframes 15m --timerange 20250101- --dl-trades
+docker compose --profile legacy-freqtrade run --rm freqtrade backtesting --config user_data/config.json --config user_data/backtest.json --strategy TrendStrategy --timerange 20250201-
+docker compose --profile legacy-freqtrade run --rm freqtrade lookahead-analysis --config user_data/config.json --config user_data/backtest.json --strategy TrendStrategy --timerange 20250201-
 ```
 
-## Режимы и управление
+## Legacy Freqtrade: режимы и управление
 
 - `user_data/config.json` запускает Bybit Futures Demo, isolated margin, строгое плечо 100x и сбор публичных сделок для фильтра потока агрессивных покупок/продаж.
 - Orderflow processing в Freqtrade — экспериментальная функция: она использует сырые публичные сделки, увеличивает время старта и потребление памяти. Исторический тест с этим фильтром требует загрузки trade data через `download-data --dl-trades`.
@@ -81,7 +79,7 @@ docker compose run --rm freqtrade lookahead-analysis --config user_data/config.j
 - «Аварийно закрыть всё» пытается поставить бота на паузу, затем отдельно отправляет `POST /forceexit` для всех открытых сделок. Даже если пауза завершилась ошибкой, команда закрытия всё равно отправляется. После этого обязательно проверьте позиции в Bybit.
 - Кнопка полной остановки процесса убрана из обычного интерфейса: остановленный движок перестанет сопровождать открытые позиции.
 
-## Важные ограничения
+## Legacy Freqtrade: важные ограничения
 
 - Bybit Demo использует биржевую тестовую среду; это не подтверждает реальное исполнение на live-счёте.
 - Проверка ключей запрашивает баланс Bybit Demo, но не может надёжно подтвердить все права API-ключа. Перед сохранением вручную убедитесь, что торговые права включены, а вывод средств отключён.
@@ -93,7 +91,7 @@ docker compose run --rm freqtrade lookahead-analysis --config user_data/config.j
 - Order-book imbalance и trade-flow — фильтры подтверждения, а не самостоятельный прогноз цены; короткоживущие и снятые заявки могут давать ложные сигналы.
 - Не проверены реальное Demo исполнение, фактическое принятие 100x для обеих пар, частичные исполнения, рестарт с открытой позицией и длительная работа. Новые order-flow фильтры также требуют отдельной проверки на Bybit Demo и исторических данных.
 
-## Используемые проекты
+## Legacy Freqtrade: используемые проекты
 
 - https://github.com/freqtrade/freqtrade — единственный торговый движок и владелец ордеров/состояния.
 - https://github.com/ccxt/ccxt — биржевой API-слой, используемый Freqtrade.
@@ -101,9 +99,8 @@ docker compose run --rm freqtrade lookahead-analysis --config user_data/config.j
 
 ## Cloudflare deployment
 
-- `worker.js` is the source for the existing `algo-bot-site` Worker. The embedded browser-engine files are refreshed from `browser-engine/` in this repository.
-- GitHub Actions deploys the Worker only after the `CI` workflow succeeds on `main`. The workflow can also be started manually.
-- Add the repository Actions secret `CLOUDFLARE_API_TOKEN` with Cloudflare Workers Scripts Edit permission. The account ID and Worker name are already in `wrangler.toml`.
-- `--keep-vars` preserves existing remote secret bindings during deployment.
-- To enable Bybit credential saving, the Worker variable `CREDENTIALS_API_URL` must point to the private HTTPS origin for the credentials service. The Freqtrade engine separately requires `BOT_API_URL`.
-- The Docker services are not hosted by Cloudflare Workers. They need a persistent VPS and must be deployed separately before the credential form and trading API can work.
+- `worker.js` is the Worker entry point; browser assets are embedded from `browser-engine/`.
+- The Worker uses the `DEMO_CREDENTIALS` KV namespace and the `CREDENTIALS_ENCRYPTION_KEY`, `APP_ACCESS_PASSWORD`, and `APP_SESSION_SECRET` secrets.
+- GitHub Actions deploys only after successful CI on `main`. `wrangler deploy --keep-vars` preserves remote secret bindings.
+- `CLOUDFLARE_API_TOKEN` must be configured as a GitHub Actions secret with permission to deploy Workers.
+- The current browser runtime does not require `BOT_API_URL`, `CREDENTIALS_API_URL`, Docker, or a VPS.
