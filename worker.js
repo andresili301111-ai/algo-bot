@@ -80,12 +80,12 @@ async function credentialsRoute(request,env,url){
  if(url.pathname==="/credentials/status"){
   if(request.method!=="GET")return secureJson({error:"Method not allowed"},405);
   const saved=await env.DEMO_CREDENTIALS.get("bybit-demo");
-  if(!saved)return secureJson({configured:false,exchange:"Bybit Demo",mode:"demo"});
+  if(!saved)return secureJson({configured:false,exchange:"Bybit Demo",mode:"demo",engineConfigured:Boolean(env.BOT_API_URL)});
   try{
    const value=await decryptCredentials(env,saved);
    const healthy=Boolean(value&&typeof value.apiKey==="string"&&typeof value.apiSecret==="string"&&value.market==="linear"&&value.product==="USDT_PERPETUAL");
-   return secureJson({configured:healthy,exchange:"Bybit Demo",mode:"demo",storage:"encrypted",error:healthy?undefined:"Сохранённые данные ключа повреждены. Подключите ключ заново."});
-  }catch{return secureJson({configured:false,exchange:"Bybit Demo",mode:"demo",storage:"unreadable",error:"Не удалось расшифровать сохранённые ключи. Проверьте CREDENTIALS_ENCRYPTION_KEY; при его смене ключи потребуется ввести заново."});}
+   return secureJson({configured:healthy,exchange:"Bybit Demo",mode:"demo",engineConfigured:Boolean(env.BOT_API_URL),storage:"encrypted",error:healthy?undefined:"Сохранённые данные ключа повреждены. Подключите ключ заново."});
+  }catch{return secureJson({configured:false,exchange:"Bybit Demo",mode:"demo",engineConfigured:Boolean(env.BOT_API_URL),storage:"unreadable",error:"Не удалось расшифровать сохранённые ключи. Проверьте CREDENTIALS_ENCRYPTION_KEY; при его смене ключи потребуется ввести заново."});}
  }
  if(url.pathname==="/credentials/remove"){
   if(request.method!=="DELETE")return secureJson({error:"Method not allowed"},405);
@@ -115,7 +115,7 @@ async function credentialsRoute(request,env,url){
  try{
   const encrypted=await encryptCredentials(env,{apiKey,apiSecret,market:"linear",product:"USDT_PERPETUAL",permissions:{contractTrade:["Order","Position"]},savedAt:Date.now(),keyType:"HMAC"});
   await env.DEMO_CREDENTIALS.put("bybit-demo",encrypted);
-  return secureJson({ok:true,configured:true,exchange:"Bybit Demo",market:"linear",product:"USDT Perpetual Futures",keyType:"HMAC",permissions:{contractTrade:["Order","Position"]},withdrawals:false,message:"Ключ Bybit Demo проверен и сохранён в зашифрованном виде. Подтверждены права Contract Trade: Order и Position; Wallet/вывод не разрешены."});
+  return secureJson({ok:true,configured:true,engineConfigured:Boolean(env.BOT_API_URL),exchange:"Bybit Demo",market:"linear",product:"USDT Perpetual Futures",keyType:"HMAC",permissions:{contractTrade:["Order","Position"]},withdrawals:false,message:"Ключ Bybit Demo проверен и сохранён в зашифрованном виде. Подтверждены права Contract Trade: Order и Position; Wallet/вывод не разрешены."});
  }catch(error){return secureJson({error:"Не удалось безопасно сохранить ключи: "+String(error&&error.message||error)},503);}
 }
 
