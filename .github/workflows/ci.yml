@@ -36,6 +36,8 @@ jobs:
           sh -n docker/wait-for-credentials.sh
       - name: Run web UI regression test
         run: node tests/test_web.js
+      - name: Run Bybit Demo API credential tests
+        run: node tests/test_credentials_worker.js
       - name: Run Safari browser engine tests
         run: node tests/test_browser_engine.js
       - name: Smoke-test strategy with the pinned Freqtrade runtime
