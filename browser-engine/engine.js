@@ -10,7 +10,7 @@ async function tradingRequest(path,body){
   if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
   return data;
 }
-window.setTradingEnabled=value=>{tradingEnabled=value===true;};
+window.setTradingEnabled=value=>{tradingEnabled=value===true;if(tradingEnabled&&!running)start();if(!tradingEnabled&&running)stop();};
 window.triggerTradingScan=()=>{if(tradingEnabled)scan();};
 async function scan() {
   if (scanning) return;
@@ -54,16 +54,16 @@ function stop() {
   running = false;
   if (timer !== null) clearInterval(timer);
   timer = null;
-  runButton.textContent = "Запустить мониторинг";
+  if (runButton) runButton.textContent = "Запустить мониторинг";
 }
 function start() {
   if (running) return;
   running = true;
-  runButton.textContent = "Остановить мониторинг";
+  if (runButton) runButton.textContent = "Остановить мониторинг";
   scan();
   timer = setInterval(() => { if (document.visibilityState === "visible") scan(); }, 60000);
 }
 document.getElementById("scan").addEventListener("click", scan);
-runButton.addEventListener("click", () => running ? stop() : start());
+if (runButton) runButton.addEventListener("click", () => running ? stop() : start());
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && running) scan(); });
 scan();
