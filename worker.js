@@ -33,20 +33,46 @@ async function bybitSignature(apiSecret,payload){
  const key=await crypto.subtle.importKey("raw",enc(apiSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
  return hex(await crypto.subtle.sign("HMAC",key,enc(payload)));
 }
-async function bybitDemoRequest(apiKey,apiSecret,path){
- const timestamp=String(Date.now()),recvWindow="5000",query="";
- const signature=await bybitSignature(apiSecret,timestamp+apiKey+recvWindow+query);
- const headers={"X-BAPI-API-KEY":apiKey,"X-BAPI-TIMESTAMP":timestamp,"X-BAPI-RECV-WINDOW":recvWindow,"X-BAPI-SIGN":signature,"X-BAPI-SIGN-TYPE":"2"};
- const response=await fetch("https://api-demo.bybit.com"+path,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(10000),headers});
- if(response.status!==200)throw new Error("Bybit Demo API request failed: HTTP "+response.status);
- const data=await response.json();
- if(data.retCode!==0){
-  const code=Number(data.retCode);
-  if(code===10004)throw new Error("Bybit Demo отклонил подпись (10004): "+String(data.retMsg||"invalid sign")+". Проверьте, что API Secret относится именно к этому API Key. Для HMAC нужен системный API Secret; для Self-generated API Key вставьте RSA Private Key целиком в PEM-формате.");
-  if(code===10003)throw new Error("Bybit Demo не распознал API Key (10003). Ключ должен быть создан внутри Demo Trading, не на Testnet и не для Live.");
-  throw new Error("Bybit Demo API отклонил запрос (code "+code+"): "+String(data.retMsg||"unknown error"));
+async function bybitDemoServerTime(){
+ let response;
+ try{
+  response=await fetch("https://api-demo.bybit.com/v5/market/time",{method:"GET",cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(8000)});
+ }catch(error){
+  if(error&&error.name==="TimeoutError")throw new Error("Bybit Demo не ответил на запрос синхронизации времени за 8 секунд. Проверьте доступность сети.");
+  throw new Error("Не удалось связаться с Bybit Demo для синхронизации времени: "+String(error&&error.message||error));
  }
- return data.result||{};
+ if(!response.ok)throw new Error("Bybit Demo time endpoint вернул HTTP "+response.status+".");
+ let data;try{data=await response.json()}catch{throw new Error("Bybit Demo вернул некорректный ответ сервера времени.");}
+ const serverTime=Number(data&&data.time)||Number(data&&data.result&&data.result.timeNano)/1e6||Number(data&&data.result&&data.result.timeSecond)*1000;
+ if(!Number.isFinite(serverTime)||serverTime<=0)throw new Error("Не удалось определить серверное время Bybit Demo.");
+ return serverTime;
+}
+async function bybitDemoRequest(apiKey,apiSecret,path){
+ if(!/^\\/v5\\/[a-z0-9\\/-]+$/.test(path))throw new Error("Недопустимый путь Bybit API.");
+ const recvWindow="10000",query="";
+ for(let attempt=0;attempt<2;attempt++){
+  const timestamp=String(Math.trunc(await bybitDemoServerTime()));
+  const signature=await bybitSignature(apiSecret,timestamp+apiKey+recvWindow+query);
+  const headers={"X-BAPI-API-KEY":apiKey,"X-BAPI-TIMESTAMP":timestamp,"X-BAPI-RECV-WINDOW":recvWindow,"X-BAPI-SIGN":signature,"X-BAPI-SIGN-TYPE":"2","Accept":"application/json"};
+  let response;
+  try{response=await fetch("https://api-demo.bybit.com"+path,{method:"GET",cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(10000),headers});}
+  catch(error){
+   if(error&&error.name==="TimeoutError")throw new Error("Bybit Demo не ответил за 10 секунд. Проверьте доступность API и повторите попытку.");
+   throw new Error("Сетевая ошибка при обращении к Bybit Demo: "+String(error&&error.message||error));
+  }
+  let data;try{data=await response.json()}catch{throw new Error("Bybit Demo вернул HTTP "+response.status+" без корректного JSON-ответа.");}
+  if(!response.ok)throw new Error("Bybit Demo вернул HTTP "+response.status+": "+String(data&&data.retMsg||"ошибка HTTP"));
+  const code=Number(data&&data.retCode);
+  if(code===0)return data.result||{};
+  if(code===10002&&attempt===0)continue;
+  if(code===10004)throw new Error("Bybit Demo отклонил подпись (10004). Код подписи проверен, но сервер не принял пару API Key/Secret. Убедитесь, что это точная пара из раздела Demo Trading: HMAC — системный API Secret; RSA — полный незашифрованный PEM Private Key, соответствующий публичному ключу в Bybit. Не используйте ключи Testnet или Live.");
+  if(code===10003)throw new Error("Bybit Demo не распознал API Key (10003). Создайте ключ именно внутри Demo Trading; ключи Testnet и Live не подходят.");
+  if(code===10002)throw new Error("Bybit отклонил временную метку (10002) даже после синхронизации с сервером. Повторите попытку позже.");
+  if(code===10005)throw new Error("Bybit отклонил запрос из-за разрешений API (10005). Проверьте разрешения Contract Trade: Order и Position.");
+  if(code===10006)throw new Error("Превышен лимит запросов Bybit (10006). Подождите и повторите попытку.");
+  throw new Error("Bybit Demo API отклонил запрос (code "+(Number.isFinite(code)?code:"unknown")+"): "+String(data&&data.retMsg||"unknown error"));
+ }
+ throw new Error("Bybit Demo не принял запрос после повторной синхронизации времени.");
 }
 async function credentialsRoute(request,env,url){
  if(!await valid(request,env))return secureJson({error:"Authentication required"},401);
