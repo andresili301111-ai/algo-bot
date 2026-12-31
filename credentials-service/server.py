@@ -112,6 +112,37 @@ def validate_and_store(api_key: str, api_secret: str, path: Path | None = None) 
             pass
 
 
+def stop_engine() -> None:
+    """Stop Freqtrade before deleting the credentials it currently has loaded."""
+    try:
+        with urllib.request.urlopen(FREQTRADE_URL + "/api/v1/ping", timeout=3):
+            pass
+    except (OSError, urllib.error.URLError):
+        return
+
+    if not API_PASSWORD:
+        raise RuntimeError("Freqtrade API password is not configured.")
+    login_body = json.dumps({"username": API_USERNAME, "password": API_PASSWORD}).encode()
+    login_req = urllib.request.Request(
+        FREQTRADE_URL + "/api/v1/token/login",
+        data=login_body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(login_req, timeout=5) as response:
+        token = json.loads(response.read().decode()).get("access_token")
+    if not token:
+        raise RuntimeError("Freqtrade API authentication failed.")
+    stop_req = urllib.request.Request(
+        FREQTRADE_URL + "/api/v1/stop",
+        data=b"",
+        headers={"Authorization": "Bearer " + token},
+        method="POST",
+    )
+    with urllib.request.urlopen(stop_req, timeout=15):
+        pass
+
+
 def reload_engine() -> str:
     """Reload Freqtrade if it is already running; otherwise its entrypoint waits for keys."""
     try:
@@ -165,6 +196,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def authorized(self) -> bool:
+        supplied = self.headers.get("Authorization", "")
+        expected = "Bearer " + SERVICE_TOKEN
+        return bool(SERVICE_TOKEN) and hmac.compare_digest(supplied, expected)
+
     def same_origin(self) -> bool:
         origin = self.headers.get("Origin")
         if not origin:
@@ -174,12 +210,18 @@ class Handler(BaseHTTPRequestHandler):
         return parsed.netloc == host and parsed.scheme in ("http", "https")
 
     def do_GET(self) -> None:
+        if not self.authorized():
+            self.send_json(401, {"error": "Unauthorized"})
+            return
         if self.path != "/status":
             self.send_json(404, {"error": "Not found"})
             return
         self.send_json(200, configured_status())
 
     def do_POST(self) -> None:
+        if not self.authorized():
+            self.send_json(401, {"error": "Unauthorized"})
+            return
         if self.path != "/save":
             self.send_json(404, {"error": "Not found"})
             return
@@ -209,10 +251,32 @@ class Handler(BaseHTTPRequestHandler):
             })
         except ValueError as exc:
             self.send_json(400, {"error": str(exc)})
+        except RuntimeError as exc:
+            self.send_json(503, {"error": str(exc)})
         except Exception:
-            # Do not expose exchange exceptions: they may contain request details.
+            # Never return request headers, credentials, or raw exchange payloads.
             self.send_json(400, {
-                "error": "Bybit Demo не принял ключи. Проверьте, что оба ключа созданы именно в Demo Trading и имеют доступ к чтению баланса."
+                "error": "Bybit Demo не принял ключи. Проверьте пару API Key/HMAC Secret, Demo Trading и разрешение чтения баланса."
+            })
+
+    def do_DELETE(self) -> None:
+        if not self.authorized():
+            self.send_json(401, {"error": "Unauthorized"})
+            return
+        if self.path != "/remove":
+            self.send_json(404, {"error": "Not found"})
+            return
+        if not self.same_origin():
+            self.send_json(403, {"error": "Cross-origin request rejected"})
+            return
+        try:
+            if CREDENTIALS_FILE.exists():
+                stop_engine()
+                CREDENTIALS_FILE.unlink()
+            self.send_json(200, {"ok": True, "configured": False, "message": "Ключи удалены. Торговый движок остановлен и ожидает новое подключение."})
+        except Exception:
+            self.send_json(503, {
+                "error": "Не удалось безопасно остановить торговый движок. Ключи не удалены; сначала проверьте доступность Freqtrade API."
             })
 
 
