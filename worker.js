@@ -144,10 +144,17 @@ async function demoPublicGet(path,params={}){
  if(!r.ok||Number(d.retCode)!==0)throw new Error("Публичный Bybit API: "+String(d.retMsg||r.status));
  return d.result||{};
 }
+function hasWithdrawPermission(permissions){
+ if(!permissions||typeof permissions!=="object")return false;
+ return Object.entries(permissions).some(([key,value])=>{
+  if(/withdraw/i.test(key))return Array.isArray(value)?value.length>0:Boolean(value);
+  return Array.isArray(value)&&value.some(scope=>typeof scope==="string"&&/withdraw/i.test(scope));
+ });
+}
 async function getDemoCredentials(env){
  const raw=await env.DEMO_CREDENTIALS.get("bybit-demo");if(!raw)throw new Error("Сначала подключите Bybit Demo API Key.");
  const c=await decryptCredentials(env,raw);
- if(!c||c.market!=="linear"||c.product!=="USDT_PERPETUAL"||c.readOnly===true||!Array.isArray(c.permissions&&c.permissions.ContractTrade)||!c.permissions.ContractTrade.includes("Order")||!c.permissions.ContractTrade.includes("Position"))throw new Error("Для торговли нужны разрешения Contract Trade: Order и Position.");
+ if(!c||c.market!=="linear"||c.product!=="USDT_PERPETUAL"||c.readOnly===true||hasWithdrawPermission(c.permissions)||!Array.isArray(c.permissions&&c.permissions.ContractTrade)||!c.permissions.ContractTrade.includes("Order")||!c.permissions.ContractTrade.includes("Position"))throw new Error("Для торговли нужны разрешения Contract Trade: Order и Position.");
  return c;
 }
 const DEMO_SYMBOLS=["BTCUSDT","ETHUSDT"],DR={lev:100,risk:.005,day:.02,margin:.5,maxPos:2,maxStop:.003,minStop:.0005,atrMult:1.5,fee:.0006,slip:.0002,funding:.0003,spread:.0005,depth:3,liqBuffer:.2};
@@ -339,8 +346,9 @@ async function credentialsRoute(request,env,url){
  try{
   const encrypted=await encryptCredentials(env,{apiKey,apiSecret,market:"linear",product:"USDT_PERPETUAL",permissions:normalizedPermissions,readOnly:Number(info.readOnly)===1,savedAt:Date.now(),keyType:rsaKey?"RSA":"HMAC"});
   await env.DEMO_CREDENTIALS.put("bybit-demo",encrypted);
-  const futuresTrade=Array.isArray(permissions.ContractTrade)&&permissions.ContractTrade.includes("Order")&&permissions.ContractTrade.includes("Position")&&Number(info.readOnly)!==1;
-  return secureJson({ok:true,configured:true,engineConfigured:true,exchange:"Bybit Demo",engineMarket:"USDT Perpetual Futures only",keyType:rsaKey?"RSA":"HMAC",permissions:normalizedPermissions,readOnly:Number(info.readOnly)===1,futuresTradeAvailable:futuresTrade,message:futuresTrade?"Ключ проверен и сохранён. Движок ограничен фьючерсами USDT Perpetual.":"Ключ действителен и сохранён. Для выставления фьючерсных ордеров ключу может потребоваться разрешение Contract Trade: Order и Position. Движок в любом случае использует только фьючерсы."});
+  const withdrawPermission=hasWithdrawPermission(normalizedPermissions);
+  const futuresTrade=Array.isArray(permissions.ContractTrade)&&permissions.ContractTrade.includes("Order")&&permissions.ContractTrade.includes("Position")&&Number(info.readOnly)!==1&&!withdrawPermission;
+  return secureJson({ok:true,configured:true,engineConfigured:true,exchange:"Bybit Demo",engineMarket:"USDT Perpetual Futures only",keyType:rsaKey?"RSA":"HMAC",permissions:normalizedPermissions,readOnly:Number(info.readOnly)===1,futuresTradeAvailable:futuresTrade,withdrawPermission,message:futuresTrade?"Ключ проверен и сохранён. Движок ограничен фьючерсами USDT Perpetual Demo.":withdrawPermission?"Ключ сохранён, но торговля заблокирована: отключите Withdraw/вывод средств в разрешениях API-ключа.":"Ключ сохранён, но для торговли нужны Contract Trade: Order и Position, а также доступ без разрешения Withdraw."});
  }catch(error){return secureJson({error:"Не удалось безопасно сохранить ключи: "+String(error&&error.message||error)},503);}
 }
 
