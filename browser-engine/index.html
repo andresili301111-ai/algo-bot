@@ -3,7 +3,7 @@
 <body><h1>Algo Bot · Browser Engine</h1>
 <section aria-labelledby="credentials-heading">
 <h2 id="credentials-heading">Подключение Bybit Demo</h2>
-<p>Ключи проверяются непосредственно через Bybit Demo API и сохраняются на сервере в зашифрованном виде. Используется только Demo Trading. Набор разрешений API-ключа не ограничивается. Торговый движок использует только Bybit Demo USDT Perpetual Futures.</p>
+<p>Ключи проверяются непосредственно через Bybit Demo API и сохраняются на сервере в зашифрованном виде. Используется только Demo Trading. Для торговли нужны Contract Trade: Order и Position; разрешение Withdraw запрещено. Используется только Bybit Demo USDT Perpetual Futures.</p>
 <form id="credentials-form">
 <label for="api-key">API Key</label><input id="api-key" name="apiKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="256">
 <label for="api-secret">API Secret (HMAC) или RSA Private Key</label><textarea id="api-secret" name="apiSecret" autocomplete="off" required maxlength="16384" rows="3" placeholder="Системный HMAC Secret или незашифрованный RSA PEM"></textarea><button id="toggle-secret" type="button">Показать Secret</button>
