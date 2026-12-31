@@ -9,6 +9,12 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
 (async () => {
   const { default: worker } = await import(workerUrl);
   const originalFetch = global.fetch;
+  const engineConfig = JSON.parse(fs.readFileSync(path.join(__dirname, "../user_data/config.json"), "utf8"));
+  assert.equal(engineConfig.trading_mode, "futures", "trading engine must stay futures-only");
+  assert.equal(engineConfig.margin_mode, "isolated");
+  assert.equal(engineConfig.exchange.name, "bybit");
+  assert.equal(engineConfig.exchange.demo_trading, true, "only Demo Trading may be used");
+  assert(engineConfig.exchange.pair_whitelist.every(pair => pair.endsWith(":USDT")), "engine pairs must be USDT futures contracts");
   const apiKey = "DemoKey12345";
   const apiSecret = "DemoSecret987654321";
   let bybitCode = 0;
