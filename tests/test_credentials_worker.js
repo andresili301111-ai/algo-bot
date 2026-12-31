@@ -29,6 +29,8 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
   ];
   let orderRows = [];
   let lastOrderBody = null;
+  const orderBodies = [];
+  let marketMarkPrice = "102.02";
   let marketCandleStart15 = 0;
   function makeMarketCandles(interval) {
     const duration = Number(interval) * 60000;
@@ -87,7 +89,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
         ] } });
       }
       if (url.pathname === "/v5/market/tickers") {
-        return Response.json({ retCode: 0, result: { list: [{ fundingRate: "0.0001" }] } });
+        return Response.json({ retCode: 0, result: { list: [{ fundingRate: "0.0001", markPrice: marketMarkPrice }] } });
       }
       if (url.pathname === "/v5/market/risk-limit") {
         return Response.json({ retCode: 0, result: { list: [
@@ -140,7 +142,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       return Response.json({ retCode: 0, result: { list: [], nextPageCursor: "" } });
     }
     if (url.pathname === "/v5/order/realtime") {
-      return Response.json({ retCode: 0, result: { list: orderRows } });
+      return Response.json({ retCode: 0, result: { list: orderRows.filter(row => row.orderLinkId === url.searchParams.get("orderLinkId")) } });
     }
     if (url.pathname === "/v5/order/create") {
       const headers = new Headers(init.headers || {});
@@ -148,22 +150,31 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       const payload = headers.get("X-BAPI-TIMESTAMP") + apiKey + headers.get("X-BAPI-RECV-WINDOW") + body;
       assert.equal(headers.get("X-BAPI-SIGN"), createHmac("sha256", apiSecret).update(payload).digest("hex"));
       lastOrderBody = JSON.parse(body);
+      orderBodies.push(lastOrderBody);
       assert.equal(lastOrderBody.category, "linear");
       assert.equal(lastOrderBody.orderType, "Market");
       assert.equal(lastOrderBody.positionIdx, 0);
-      assert.equal(lastOrderBody.tpslMode, "Full");
-      assert.equal(lastOrderBody.slTriggerBy, "MarkPrice");
       assert.equal(lastOrderBody.slippageToleranceType, "Percent");
       assert.equal(lastOrderBody.slippageTolerance, "0.02");
+      if (lastOrderBody.reduceOnly === true) {
+        assert.equal(lastOrderBody.side, "Sell");
+        orderRows.push({ orderId: "demo-close-1", orderLinkId: lastOrderBody.orderLinkId, orderStatus: "Filled" });
+        positionRows = [
+          { symbol: "BTCUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 },
+          { symbol: "ETHUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 }
+        ];
+        return Response.json({ retCode: 0, result: { orderId: "demo-close-1", orderLinkId: lastOrderBody.orderLinkId } });
+      }
+      assert.equal(lastOrderBody.tpslMode, "Full");
+      assert.equal(lastOrderBody.slTriggerBy, "MarkPrice");
       assert(Number(lastOrderBody.stopLoss) > 0);
-      assert.equal(lastOrderBody.reduceOnly, undefined);
       positionRows = [
-        { symbol: "BTCUSDT", side: "Buy", size: lastOrderBody.qty, avgPrice: "102.02", markPrice: "102.02",
+        { symbol: "BTCUSDT", side: "Buy", size: lastOrderBody.qty, avgPrice: "102.02", markPrice: marketMarkPrice,
           leverage: "100", liqPrice: "101.50", unrealisedPnl: "0", positionIM: "12.75", positionMM: "0.1",
-          positionIdx: 0, stopLoss: lastOrderBody.stopLoss },
+          positionIdx: 0, stopLoss: lastOrderBody.stopLoss, createdTime: String(Date.now()), positionValue: "1275" },
         { symbol: "ETHUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 }
       ];
-      orderRows = [{ orderId: "demo-order-1", orderLinkId: lastOrderBody.orderLinkId, orderStatus: "Filled" }];
+      orderRows.push({ orderId: "demo-order-1", orderLinkId: lastOrderBody.orderLinkId, orderStatus: "Filled" });
       return Response.json({ retCode: 0, result: { orderId: "demo-order-1", orderLinkId: lastOrderBody.orderLinkId } });
     }
     if (url.pathname === "/v5/user/query-api") {
@@ -272,6 +283,26 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     assert.equal(tickBody.leverage, 100);
     assert.equal(tickBody.orderId, "demo-order-1");
     assert(lastOrderBody && lastOrderBody.stopLoss, "a Demo market order with an attached exchange Stop Loss must be sent");
+    assert.equal(orderBodies[0].reduceOnly, undefined);
+    const firstHeartbeat = await worker.fetch(new Request("https://bot.example/demo/heartbeat", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    const firstHeartbeatBody = await firstHeartbeat.json();
+    assert.equal(firstHeartbeat.status, 200, JSON.stringify(firstHeartbeatBody));
+    assert.equal(firstHeartbeatBody.managed.length, 0);
+    marketMarkPrice = "103.00";
+    positionRows[0].markPrice = marketMarkPrice;
+    positionRows[0].unrealisedPnl = "12.00";
+    const profitHeartbeat = await worker.fetch(new Request("https://bot.example/demo/heartbeat", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    const profitBody = await profitHeartbeat.json();
+    assert.equal(profitHeartbeat.status, 200, JSON.stringify(profitBody));
+    assert.equal(profitBody.managed[0].status, "closed");
+    assert.equal(profitBody.managed[0].reason, "net_take_profit_after_costs");
+    assert.equal(lastOrderBody.reduceOnly, true, "position exits must be reduce-only");
+    assert.equal(lastOrderBody.orderType, "Market");
+    assert.equal(positionRows[0].size, "0");
     const engineStatus = await worker.fetch(new Request("https://bot.example/demo/status", {
       headers: { Cookie: cookie }
     }), env);
