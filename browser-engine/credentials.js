@@ -14,17 +14,31 @@
     if (output) output.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
   };
 
+  async function readResponse(response) {
+    const raw = await response.text();
+    let data;
+    try { data = raw ? JSON.parse(raw) : {}; }
+    catch { data = { error: raw || "Сервер вернул некорректный ответ." }; }
+    if (!response.ok) throw new Error(data.error || data.detail || data.message || ("HTTP " + response.status));
+    return data;
+  }
+
   async function refreshCredentialsStatus() {
     try {
-      const response = await fetch("/credentials/status", { cache: "no-store" });
-      if (!response.ok) throw new Error("status unavailable");
-      const data = await response.json();
+      const response = await fetch("/credentials/status", {
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: AbortSignal.timeout(10000)
+      });
+      const data = await readResponse(response);
       status.textContent = data.configured
         ? "Bybit Demo Futures подключён · ключи зашифрованы на сервере"
-        : "Bybit Demo Futures ещё не подключён";
+        : (data.error || "Bybit Demo Futures ещё не подключён");
       if (remove) remove.hidden = !data.configured;
-    } catch (_) {
-      status.textContent = "Не удалось проверить подключение";
+    } catch (error) {
+      status.textContent = error.name === "TimeoutError"
+        ? "Проверка статуса Bybit Demo превысила 10 секунд. Повторите попытку."
+        : (error.message || "Не удалось проверить подключение");
       if (remove) remove.hidden = true;
     }
   }
@@ -40,9 +54,11 @@
     remove.disabled = true;
     status.textContent = "Удаляем ключи…";
     try {
-      const response = await fetch("/credentials/remove", { method: "DELETE", cache: "no-store" });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Не удалось удалить ключи");
+      const response = await fetch("/credentials/remove", {
+        method: "DELETE", cache: "no-store", credentials: "same-origin",
+        signal: AbortSignal.timeout(10000)
+      });
+      const result = await readResponse(response);
       status.textContent = "Ключи Bybit Demo удалены";
       await refreshCredentialsStatus();
     } catch (error) {
@@ -61,18 +77,21 @@
     try {
       const response = await fetch("/credentials/save", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
         cache: "no-store",
-        body: JSON.stringify({ apiKey: keyInput.value, apiSecret: secretInput.value })
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({ apiKey: keyInput.value.trim(), apiSecret: secretInput.value.trim() })
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Не удалось сохранить ключи.");
+      const result = await readResponse(response);
       keyInput.value = "";
       secretInput.value = "";
       status.textContent = result.message;
       await refreshCredentialsStatus();
     } catch (error) {
-      status.textContent = error.message || "Ошибка подключения к Bybit Demo Futures";
+      status.textContent = error.name === "TimeoutError"
+        ? "Проверка Bybit Demo заняла больше 25 секунд. Ключи не сохранены — проверьте соединение и повторите."
+        : (error.message || "Ошибка подключения к Bybit Demo Futures");
     } finally {
       submit.disabled = false;
     }
