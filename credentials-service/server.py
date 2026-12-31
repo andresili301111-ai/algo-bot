@@ -5,6 +5,7 @@ It never returns credentials and never places orders.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
@@ -20,7 +21,8 @@ CREDENTIALS_FILE = DATA_DIR / "credentials.json"
 FREQTRADE_URL = os.environ.get("FREQTRADE_URL", "http://freqtrade:8080").rstrip("/")
 API_USERNAME = os.environ.get("FREQTRADE__API_SERVER__USERNAME", "admin")
 API_PASSWORD = os.environ.get("FREQTRADE__API_SERVER__PASSWORD", "")
-MAX_BODY = 4096
+MAX_BODY = 20000
+SERVICE_TOKEN = os.environ.get("CREDENTIALS_SERVICE_TOKEN", "")
 
 
 def configured_status(path: Path | None = None) -> dict:
@@ -39,28 +41,48 @@ def validate_and_store(api_key: str, api_secret: str, path: Path | None = None) 
         raise ValueError("Введите оба API-ключа.")
     api_key, api_secret = api_key.strip(), api_secret.strip()
     if not api_key or not api_secret or len(api_key) > 256 or len(api_secret) > 256:
-        raise ValueError("Проверьте оба поля API Key и API Secret.")
+        raise ValueError("Проверьте оба поля API Key и API Secret (максимум 256 символов).")
+    if "-----BEGIN" in api_secret or "\n" in api_secret or "\r" in api_secret:
+        raise ValueError("Для Freqtrade + CCXT нужен системный HMAC API Secret. RSA PEM Private Key не поддерживается этим подключением.")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", api_key) or not re.fullmatch(r"[A-Za-z0-9_-]+", api_secret):
-        raise ValueError("Ключи содержат недопустимые символы.")
+        raise ValueError("Ключи содержат недопустимые символы. Вставьте значения без пробелов и кавычек.")
 
-    # Validate only against Bybit Demo. This request reads account balance; it
-    # does not create, amend, or cancel orders.
     import ccxt
 
     exchange = ccxt.bybit({
         "apiKey": api_key,
         "secret": api_secret,
         "enableRateLimit": True,
-        "options": {"defaultType": "swap"},
+        "timeout": 15000,
+        "options": {"defaultType": "swap", "defaultSubType": "linear"},
     })
     try:
         enable_demo = getattr(exchange, "enable_demo_trading", None)
         if not callable(enable_demo):
-            raise RuntimeError("The installed CCXT version cannot select Bybit Demo.")
+            raise RuntimeError("Установленная версия CCXT не поддерживает Bybit Demo Trading. Обновите образ Freqtrade/CCXT.")
         enable_demo(True)
         balance = exchange.fetch_balance()
         if not isinstance(balance, dict):
-            raise RuntimeError("Invalid balance response.")
+            raise RuntimeError("Bybit Demo вернул некорректный ответ баланса.")
+    except ccxt.AuthenticationError as exc:
+        message = str(exc)
+        code = re.search(r"(?:retCode|ret_code|code)[^0-9]{0,12}(10003|10004|10005|10002)", message, re.I)
+        error_code = code.group(1) if code else ""
+        if error_code == "10004":
+            raise ValueError("Bybit Demo отклонил подпись (10004). Проверьте, что API Key и HMAC API Secret скопированы одной парой именно из Demo Trading. Не используйте ключи Testnet или Live.") from None
+        if error_code == "10003":
+            raise ValueError("Bybit Demo не распознал API Key (10003). Создайте ключ именно в аккаунте Demo Trading.") from None
+        if error_code == "10002":
+            raise ValueError("Bybit отклонил временную метку (10002). Проверьте синхронизацию времени сервера и повторите попытку.") from None
+        raise ValueError("Bybit отклонил аутентификацию. Проверьте API Key, HMAC API Secret и тип ключа (System-generated).") from None
+    except ccxt.PermissionDenied:
+        raise ValueError("Bybit отклонил доступ (10005). Проверьте разрешения API-ключа для чтения баланса и торговли Futures.") from None
+    except ccxt.RateLimitExceeded:
+        raise RuntimeError("Bybit ограничил частоту запросов. Подождите минуту и повторите попытку.") from None
+    except ccxt.RequestTimeout:
+        raise RuntimeError("Bybit Demo не ответил за 15 секунд. Проверьте соединение и повторите попытку.") from None
+    except ccxt.NetworkError:
+        raise RuntimeError("Не удалось связаться с Bybit Demo. Проверьте доступность сети и повторите попытку.") from None
     finally:
         close = getattr(exchange, "close", None)
         if callable(close):
