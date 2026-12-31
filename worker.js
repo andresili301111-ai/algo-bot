@@ -34,9 +34,9 @@ function derLength(length){if(length<128)return Uint8Array.of(length);const byte
 function derWrap(tag,content){return concatBytes(Uint8Array.of(tag),derLength(content.length),content);}
 async function bybitSignature(apiSecret,payload){
  if(apiSecret.includes("-----BEGIN")){
-  const match=apiSecret.match(/-----BEGIN ([A-Z ]+)-----([\\s\\S]*?)-----END \\1-----/);
+  const match=apiSecret.match(/-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/);
   if(!match)throw new Error("RSA Private Key PEM имеет неверный формат.");
-  const keyBytes=bytesFromB64(match[2].replace(/\\s/g,""));
+  const keyBytes=bytesFromB64(match[2].replace(/\s/g,""));
   let pkcs8=keyBytes;
   if(match[1]==="RSA PRIVATE KEY"){
    const algorithm=Uint8Array.of(0x30,0x0d,0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01,0x05,0x00);
@@ -122,7 +122,7 @@ async function credentialsRoute(request,env,url){
  const apiKey=typeof body.apiKey==="string"?body.apiKey.trim():"";
  const apiSecret=typeof body.apiSecret==="string"?body.apiSecret.trim():"";
  const rsaKey=apiSecret.includes("-----BEGIN");
- const rsaMatch=rsaKey?apiSecret.match(/-----BEGIN ([A-Z ]+)-----[\\s\\S]*?-----END \\1-----/):null;
+ const rsaMatch=rsaKey?apiSecret.match(/-----BEGIN ([A-Z ]+)-----[\s\S]*?-----END \1-----/):null;
  if(!apiKey||!apiSecret||apiKey.length>256||apiSecret.length>(rsaKey?16384:256)||!/^[A-Za-z0-9_-]+$/.test(apiKey)||(!rsaKey&&!/^[A-Za-z0-9_-]+$/.test(apiSecret))||(rsaKey&&(!rsaMatch||!["PRIVATE KEY","RSA PRIVATE KEY"].includes(rsaMatch[1]))))return secureJson({error:"Введите API Key и корректный HMAC API Secret либо незашифрованный RSA Private Key в PEM-формате."},400);
  let info;
  try{info=await bybitDemoRequest(apiKey,apiSecret,"/v5/user/query-api");}
