@@ -363,6 +363,8 @@ async function manageDemoPositions(c,env){
 async function demoExecute(c,env,b){
  if(!DEMO_SYMBOLS.includes(b.symbol)||!["long","short"].includes(b.side)||!Number.isFinite(Number(b.candleStart)))throw new Error("Некорректный сигнал.");
  let state=await demoState(env);if(!state.running)throw new Error("Торговый движок остановлен.");if(Date.now()-(Number(state.lastHeartbeat)||0)>120000){state.running=false;await putDemoState(env,state);throw new Error("Heartbeat Safari просрочен: новые входы остановлены.");}
+ await manageDemoPositions(c,env);state=await demoState(env);if(!state.running)throw new Error("Риск-менеджер остановил новые входы.");
+ const cooldown=Number(state.cooldowns&&state.cooldowns[b.symbol]||0);if(cooldown&&Date.now()-cooldown<1800000)throw new Error("После закрытия позиции действует защитная пауза 30 минут.");
  let accountInfo=await bybitDemoPrivateGet(c,"/v5/account/info",{});if((accountInfo.marginMode||accountInfo.margin_mode)!=="ISOLATED_MARGIN")throw new Error("Режим Isolated Margin изменён. Новые входы заблокированы.");
  await verifyDemoOneWay(c,b.symbol);
  let m=await demoMarket(b.symbol);if(m.m.time!==Number(b.candleStart)||!(b.side==="long"?m.long:m.short))throw new Error("Серверная перепроверка не подтвердила актуальный сигнал.");
@@ -379,10 +381,11 @@ async function demoExecute(c,env,b){
  let step=Number(lot.qtyStep),qtyN=Math.floor((notional/entry)/step)*step,qty=qtyN.toFixed(Math.min(12,(String(lot.qtyStep).split(".")[1]||"").length));if(qtyN<Number(lot.minOrderQty)||qtyN*entry<Number(lot.minNotionalValue||0))throw new Error("Объём ниже минимального ордера Bybit.");
  if(Number(lot.maxMktOrderQty)>0&&qtyN>Number(lot.maxMktOrderQty))throw new Error("Расчётный объём превышает максимальный Market Order Qty Bybit.");
  let tick=Number(pf.tickSize),stopN=(b.side==="long"?Math.floor(stop/tick):Math.ceil(stop/tick))*tick,stopLoss=stopN.toFixed(Math.min(12,(String(pf.tickSize).split(".")[1]||"").length)),link=("ab"+b.symbol+(b.side==="long"?"L":"S")+Number(b.candleStart).toString(36)).slice(0,36);
- let old=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link});if((old.list||[]).length){await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);return {ok:true,duplicate:true,order:(old.list||[])[0].orderId,orderLinkId:link,stopLossVerified:true};}
+ let old=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link});if((old.list||[]).length){const protectedPosition=await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);await recordDemoBotPosition(env,protectedPosition,b.symbol,b.side,link,stopLoss);return {ok:true,duplicate:true,order:(old.list||[])[0].orderId,orderLinkId:link,stopLossVerified:true};}
  let orderBody={category:"linear",symbol:b.symbol,side:b.side==="long"?"Buy":"Sell",orderType:"Market",qty,positionIdx:0,orderLinkId:link,tpslMode:"Full",stopLoss,slTriggerBy:"MarkPrice",slippageToleranceType:"Percent",slippageTolerance:"0.02"};
- let order;try{order=await bybitDemoPrivatePost(c,"/v5/order/create",orderBody);}catch(e){let check=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link}).catch(()=>({list:[]}));if((check.list||[]).length){await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);return {ok:true,recovered:true,order:(check.list||[])[0].orderId,orderLinkId:link,stopLossVerified:true};}throw e;}
- await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);
+ let order;try{order=await bybitDemoPrivatePost(c,"/v5/order/create",orderBody);}catch(e){let check=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link}).catch(()=>({list:[]}));if((check.list||[]).length){const protectedPosition=await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);await recordDemoBotPosition(env,protectedPosition,b.symbol,b.side,link,stopLoss);return {ok:true,recovered:true,order:(check.list||[])[0].orderId,orderLinkId:link,stopLossVerified:true};}throw e;}
+ const protectedPosition=await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);
+ await recordDemoBotPosition(env,protectedPosition,b.symbol,b.side,link,stopLoss);
  return {ok:true,environment:"BYBIT_DEMO",symbol:b.symbol,side:b.side,orderId:order.orderId,orderLinkId:link,qty,leverage:100,margin:stake,notional,stopLoss,stopLossVerified:true,estimatedStopLoss:loss,dayPnl:day};
 }
 async function demoTradingRoute(req,env,url){
@@ -393,8 +396,8 @@ async function demoTradingRoute(req,env,url){
   if(req.method!=="POST")return secureJson({error:"Method not allowed"},405);
   if(url.pathname==="/demo/pause"){let s=await demoState(env);s.running=false;s.pausedAt=new Date().toISOString();await putDemoState(env,s);return secureJson({ok:true,running:false,message:"Новые входы остановлены; биржевые защитные стопы сохранены."});}
   let c=await getDemoCredentials(env);
-  if(url.pathname==="/demo/start"){let preflight=await demoPreflight(c),s={running:true,lastHeartbeat:Date.now(),startedAt:new Date().toISOString(),preflight};await putDemoState(env,s);return secureJson({ok:true,running:true,environment:"BYBIT_DEMO",risk:DR,preflight});}
-  if(url.pathname==="/demo/heartbeat"){let s=await demoState(env);if(!s.running)return secureJson({error:"Движок остановлен."},409);s.lastHeartbeat=Date.now();await putDemoState(env,s);return secureJson({ok:true,lastHeartbeat:s.lastHeartbeat});}
+  if(url.pathname==="/demo/start"){let preflight=await demoPreflight(c),s=await demoState(env);s.running=true;s.lastHeartbeat=Date.now();s.startedAt=new Date().toISOString();s.preflight=preflight;await putDemoState(env,s);return secureJson({ok:true,running:true,environment:"BYBIT_DEMO",risk:DR,preflight});}
+  if(url.pathname==="/demo/heartbeat"){let s=await demoState(env);if(!s.running)return secureJson({error:"Движок остановлен."},409);s.lastHeartbeat=Date.now();await putDemoState(env,s);const managed=await manageDemoPositions(c,env);s=await demoState(env);if(s.running){s.lastHeartbeat=Date.now();await putDemoState(env,s);}return secureJson({ok:true,running:s.running===true,lastHeartbeat:s.lastHeartbeat,managed});}
   if(url.pathname==="/demo/tick"){let b;try{b=await req.json();}catch{return secureJson({error:"Некорректный JSON."},400);}return secureJson(await demoExecute(c,env,b));}
   return secureJson({error:"Not found"},404);
  }catch(e){return secureJson({ok:false,error:String(e&&e.message||"Ошибка торгового движка.")},409);}
