@@ -259,6 +259,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       { symbol: "BTCUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 },
       { symbol: "ETHUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 }
     ];
+    makeMarketCandles("15");
     const tickResponse = await worker.fetch(new Request("https://bot.example/demo/tick", {
       method: "POST",
       headers: { Origin: "https://bot.example", Cookie: cookie, "Content-Type": "application/json" },
