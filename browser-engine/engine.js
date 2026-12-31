@@ -26,8 +26,10 @@ async function scan() {
         const micro = window.analyzeMicrostructure(confirmation.book, confirmation.trades);
         const signal = window.evaluateSignals(m15, h1, h4, micro);
         if(tradingEnabled){
-          const heartbeat=await tradingRequest("heartbeat",{});
+          let heartbeat;
+          try{heartbeat=await tradingRequest("heartbeat",{});}catch(error){window.setTradingEnabled(false);throw error;}
           if(heartbeat.managed&&heartbeat.managed.length)reports.push("УПРАВЛЕНИЕ ПОЗИЦИЯМИ: "+JSON.stringify(heartbeat.managed));
+          if(heartbeat.running===false){window.setTradingEnabled(false);reports.push("Риск-менеджер остановил торговый цикл.");}
           const side=signal.long?"long":signal.short?"short":null;
           if(side){
             try{
