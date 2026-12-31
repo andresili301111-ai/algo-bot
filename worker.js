@@ -244,18 +244,121 @@ async function ensureDemoStop(c,env,symbol,side,stopLoss,orderLinkId){
   try{await bybitDemoPrivatePost(c,"/v5/order/create",{category:"linear",symbol,side:side==="long"?"Sell":"Buy",orderType:"Market",qty:String(position.size),positionIdx:0,reduceOnly:true,orderLinkId:("lv"+symbol+Date.now().toString(36)).slice(0,36)});throw new Error("Биржа не подтвердила плечо 100x. Отправлено reduce-only закрытие; движок остановлен.");}
   catch(e){if(String(e.message||e).includes("Отправлено reduce-only"))throw e;throw new Error("КРИТИЧЕСКИ: плечо позиции не равно 100x, а reduce-only закрытие отклонено: "+String(e.message||e));}
  }
- if(stopMatches(position.stopLoss))return true;
+ if(stopMatches(position.stopLoss))return position;
  try{
   await bybitDemoPrivatePost(c,"/v5/position/trading-stop",{category:"linear",symbol,positionIdx:0,tpslMode:"Full",stopLoss,slTriggerBy:"MarkPrice"});
   const verify=await bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",symbol});
   const p=(verify.list||[]).find(x=>Number(x.size)>0&&Number(x.positionIdx)===0);
-  if(p&&stopMatches(p.stopLoss))return true;
+  if(p&&stopMatches(p.stopLoss))return p;
  }catch(e){}
  const state=await demoState(env);state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);
  try{
   await bybitDemoPrivatePost(c,"/v5/order/create",{category:"linear",symbol,side:side==="long"?"Sell":"Buy",orderType:"Market",qty:String(position.size),positionIdx:0,reduceOnly:true,orderLinkId:("ac"+symbol+Date.now().toString(36)).slice(0,36)});
   throw new Error("Биржа не подтвердила Stop Loss. Отправлен reduce-only рыночный ордер для закрытия позиции; движок остановлен.");
  }catch(e){if(String(e.message||e).includes("Отправлен reduce-only"))throw e;throw new Error("КРИТИЧЕСКИ: Stop Loss не удалось подтвердить, а reduce-only закрытие отклонено: "+String(e.message||e)+". Движок остановлен.");}
+}
+
+async function recordDemoBotPosition(env,position,symbol,side,orderLinkId,stopLoss){
+ const state=await demoState(env);state.botPositions=state.botPositions||{};
+ state.botPositions[symbol]={side,orderLinkId,stopLoss,createdTime:Number(position.createdTime)||Date.now()};
+ await putDemoState(env,state);
+}
+async function demoExitFrame(symbol){
+ const r=await demoPublicGet("/v5/market/kline",{category:"linear",symbol,interval:"15",limit:250});
+ return demoFrame(r.list,"15");
+}
+async function closeDemoPosition(c,env,position,reason){
+ const symbol=position.symbol,size=Number(position.size),idx=Number(position.positionIdx),side=position.side;
+ if(!DEMO_SYMBOLS.includes(symbol)||!Number.isFinite(size)||size<=0||!Number.isInteger(idx)||!["Buy","Sell"].includes(side))throw new Error("Невозможно безопасно сформировать reduce-only закрытие.");
+ const reasonCode=reason==="net_take_profit_after_costs"?"T":reason==="strategy_reversal"?"S":reason==="daily_loss_limit"?"D":reason==="risk_budget"?"R":"X";
+ const created=Number(position.createdTime)||0,bucket=Math.floor(Date.now()/60000).toString(36);
+ const link=("cl"+symbol+reasonCode+created.toString(36)+bucket).slice(0,36);
+ const previous=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link});
+ const old=(previous.list||[])[0];
+ if(old&&["New","PartiallyFilled","Untriggered"].includes(old.orderStatus))return {symbol,status:"close_pending",orderId:old.orderId,reason};
+ const before=size;
+ if(!old){
+  const body={category:"linear",symbol,side:side==="Buy"?"Sell":"Buy",orderType:"Market",qty:String(position.size),positionIdx:idx,reduceOnly:true,orderLinkId:link,slippageToleranceType:"Percent",slippageTolerance:"0.02"};
+  try{await bybitDemoPrivatePost(c,"/v5/order/create",body);}
+  catch(e){
+   const check=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link}).catch(()=>({list:[]}));
+   if(!(check.list||[]).length)throw e;
+  }
+ }
+ let remaining=before;
+ for(let i=0;i<5;i++){
+  const result=await bybitDemoPrivateGet(c,"/v5/position/list",{category:"linear",symbol});
+  const current=(result.list||[]).find(p=>Number(p.positionIdx)===idx);
+  remaining=current?Number(current.size)||0:0;
+  if(remaining<=0||remaining<before-1e-12)break;
+  await new Promise(resolve=>setTimeout(resolve,500));
+ }
+ const state=await demoState(env);
+ if(remaining<=0){
+  state.botPositions=state.botPositions||{};delete state.botPositions[symbol];
+  state.cooldowns=state.cooldowns||{};state.cooldowns[symbol]=Date.now();
+ }else if(reason==="daily_loss_limit"||reason==="risk_budget"||reason==="safety_exit"){
+  state.running=false;state.pausedAt=new Date().toISOString();
+ }
+ if(reason==="daily_loss_limit"||reason==="risk_budget"||reason==="safety_exit"){
+  state.running=false;state.pausedAt=new Date().toISOString();
+ }
+ await putDemoState(env,state);
+ return {symbol,status:remaining<=0?"closed":remaining<before?"partially_closed":"close_pending",remaining,reason,orderLinkId:link};
+}
+async function manageDemoPositions(c,env){
+ let state=await demoState(env),owned=state.botPositions||{},symbols=Object.keys(owned);
+ if(!symbols.length)return [];
+ const snapshot=await demoSnapshot(c),openBySymbol=new Map(snapshot.positions.map(p=>[p.symbol,p]));
+ const actions=[];
+ for(const symbol of symbols){
+  if(!openBySymbol.has(symbol)){delete owned[symbol];}
+ }
+ state.botPositions=owned;await putDemoState(env,state);
+ const positions=snapshot.positions.filter(p=>owned[p.symbol]);
+ if(!positions.length)return actions;
+ let dayPnl;
+ try{dayPnl=await demoDayPnl(c,snapshot.positions);}
+ catch(error){
+  for(const p of positions)actions.push(await closeDemoPosition(c,env,p,"safety_exit"));
+  return actions;
+ }
+ if(dayPnl<=-snapshot.equity*DR.day){
+  for(const p of positions)actions.push(await closeDemoPosition(c,env,p,"daily_loss_limit"));
+  return actions;
+ }
+ for(const p of positions){
+  const owner=owned[p.symbol],expected=owner.side==="long"?"Buy":"Sell";
+  if(p.side!==expected||(owner.createdTime&&p.createdTime&&Math.abs(Number(p.createdTime)-Number(owner.createdTime))>5000)){
+   const fresh=await demoState(env);fresh.running=false;fresh.pausedAt=new Date().toISOString();fresh.botPositions=fresh.botPositions||{};delete fresh.botPositions[p.symbol];await putDemoState(env,fresh);
+   actions.push({symbol:p.symbol,status:"ownership_mismatch",reason:"manual_or_replaced_position"});
+   continue;
+  }
+  if(Number(p.positionIdx)!==0||Math.abs(Number(p.leverage)-DR.lev)>1e-9||!(Number(p.stopLoss)>0)){
+   actions.push(await closeDemoPosition(c,env,p,"safety_exit"));
+   continue;
+  }
+  const entry=Number(p.avgPrice),markFromPosition=Number(p.markPrice),stake=Number(p.positionIM)>0?Number(p.positionIM):Number(p.positionValue)/DR.lev;
+  if(!Number.isFinite(entry)||entry<=0||!Number.isFinite(markFromPosition)||markFromPosition<=0||!Number.isFinite(stake)||stake<=0){
+   actions.push(await closeDemoPosition(c,env,p,"safety_exit"));
+   continue;
+  }
+  let ticker={};
+  try{const r=await demoPublicGet("/v5/market/tickers",{category:"linear",symbol:p.symbol});ticker=(r.list||[])[0]||{};}catch{}
+  const mark=Number(ticker.markPrice)>0?Number(ticker.markPrice):markFromPosition;
+  const fr=Number(ticker.fundingRate),funding=Number.isFinite(fr)?Math.max(DR.funding,Math.abs(fr)):DR.funding;
+  const periods=Math.max(1,(Date.now()-(Number(p.createdTime)||Date.now()))/28800000),notional=stake*DR.lev,exitNotional=notional*mark/entry,direction=p.side==="Buy"?1:-1;
+  const gross=direction*(mark-entry)/entry*notional,entryCost=notional*(DR.fee+DR.slip),exitCost=exitNotional*(DR.fee+DR.slip),fundingCost=notional*funding*periods,net=gross-entryCost-exitCost-fundingCost;
+  const target=snapshot.equity*0.001,costRate=2*(DR.fee+DR.slip)+funding*periods,move=costRate+target/notional,targetPrice=entry*(p.side==="Buy"?1+move:1-move);
+  if(net<=-snapshot.equity*DR.risk){actions.push(await closeDemoPosition(c,env,p,"risk_budget"));continue;}
+  if(net>=target&&((p.side==="Buy"&&mark>=targetPrice)||(p.side==="Sell"&&mark<=targetPrice))){actions.push(await closeDemoPosition(c,env,p,"net_take_profit_after_costs"));continue;}
+  try{
+   const frame=await demoExitFrame(p.symbol);
+   const reversed=p.side==="Buy"?(frame.ema20<frame.ema50||frame.rsi<45):(frame.ema20>frame.ema50||frame.rsi>55);
+   if(reversed)actions.push(await closeDemoPosition(c,env,p,"strategy_reversal"));
+  }catch(error){}
+ }
+ return actions;
 }
 async function demoExecute(c,env,b){
  if(!DEMO_SYMBOLS.includes(b.symbol)||!["long","short"].includes(b.side)||!Number.isFinite(Number(b.candleStart)))throw new Error("Некорректный сигнал.");
