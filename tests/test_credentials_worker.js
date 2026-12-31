@@ -36,9 +36,30 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
 
   global.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url);
+    if (url.hostname === "api.bybit.com") {
+      if (url.pathname === "/v5/market/instruments-info") {
+        assert.equal(url.searchParams.get("category"), "linear");
+        return Response.json({ retCode: 0, result: { list: [{ leverageFilter: { maxLeverage: "100" } }] } });
+      }
+      throw new Error("Unexpected public Bybit endpoint: " + url.pathname);
+    }
     if (url.hostname !== "api-demo.bybit.com") throw new Error("Unexpected upstream: " + url.hostname);
     if (url.pathname === "/v5/market/time") {
       return Response.json({ retCode: 0, time: Date.now() });
+    }
+    if (url.pathname === "/v5/account/info") {
+      return Response.json({ retCode: 0, result: { marginMode: "ISOLATED_MARGIN" } });
+    }
+    if (url.pathname === "/v5/position/set-leverage") {
+      const headers = new Headers(init.headers || {});
+      const body = String(init.body || "");
+      const payload = headers.get("X-BAPI-TIMESTAMP") + apiKey + headers.get("X-BAPI-RECV-WINDOW") + body;
+      assert.equal(headers.get("X-BAPI-SIGN"), createHmac("sha256", apiSecret).update(payload).digest("hex"));
+      const requestBody = JSON.parse(body);
+      assert.equal(requestBody.category, "linear");
+      assert.equal(requestBody.buyLeverage, "100");
+      assert.equal(requestBody.sellLeverage, "100");
+      return Response.json({ retCode: 0, result: {} });
     }
     if (url.pathname === "/v5/account/wallet-balance") {
       const headers = new Headers(init.headers || {});
@@ -146,6 +167,23 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     assert.equal(positionsBody.positions.length, 1, "zero-sized positions must be filtered");
     assert.equal(positionsBody.positions[0].symbol, "BTCUSDT");
     assert(!JSON.stringify(positionsBody).includes(apiSecret), "positions response must never expose API secret");
+    const startResponse = await worker.fetch(new Request("https://bot.example/demo/start", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    const startBody = await startResponse.json();
+    assert.equal(startResponse.status, 200, JSON.stringify(startBody));
+    assert.equal(startBody.running, true);
+    assert.equal(startBody.environment, "BYBIT_DEMO");
+    const engineStatus = await worker.fetch(new Request("https://bot.example/demo/status", {
+      headers: { Cookie: cookie }
+    }), env);
+    assert.equal((await engineStatus.json()).running, true);
+    const pauseResponse = await worker.fetch(new Request("https://bot.example/demo/pause", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    assert.equal(pauseResponse.status, 200);
+    assert.equal((await pauseResponse.json()).running, false);
+
 
 
     const remove = await worker.fetch(new Request("https://bot.example/credentials/remove", {
