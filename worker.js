@@ -216,8 +216,12 @@ async function demoPreflight(c){
  }
  if(mode!=="ISOLATED_MARGIN")throw new Error("Bybit не подтвердил режим Isolated Margin. Запуск заблокирован.");
  let s=await demoSnapshot(c);if(s.positions.some(p=>Number(p.positionIdx)!==0))throw new Error("Обнаружен Hedge Mode. Нужен One-Way Mode (positionIdx=0).");
+ if(s.positions.length>=DR.maxPos)throw new Error("Запуск заблокирован: уже открыты две позиции.");
+ const dayPnl=await demoDayPnl(c,s.positions);if(dayPnl<=-s.equity*DR.day)throw new Error("Достигнут дневной лимит убытка 2%. Запуск заблокирован до следующего UTC-дня.");
+ const allocated=s.positions.reduce((v,p)=>v+(Number(p.positionIM)>0?Number(p.positionIM):Number(p.positionValue)/DR.lev),0);
+ if(allocated>s.equity*DR.margin)throw new Error("Текущая маржа уже превышает лимит 50% equity.");
  for(let symbol of DEMO_SYMBOLS){await verifyDemoOneWay(c,symbol);let z=await demoPublicGet("/v5/market/instruments-info",{category:"linear",symbol}),it=(z.list||[])[0];if(!it||Number(it.leverageFilter&&it.leverageFilter.maxLeverage)<100)throw new Error(symbol+": плечо 100x недоступно.");await bybitDemoPrivatePost(c,"/v5/position/set-leverage",{category:"linear",symbol,buyLeverage:"100",sellLeverage:"100"});}
- return {equity:s.equity,available:s.available,openPositions:s.positions.length};
+ return {equity:s.equity,available:s.available,openPositions:s.positions.length,dayPnl,allocatedMargin:allocated};
 }
 async function ensureDemoStop(c,env,symbol,side,stopLoss,orderLinkId){
  let position=null;
