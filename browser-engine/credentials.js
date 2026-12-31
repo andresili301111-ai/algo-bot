@@ -32,7 +32,7 @@
       });
       const data = await readResponse(response);
       status.textContent = data.configured
-        ? "Bybit Demo Futures подключён · ключи зашифрованы на сервере"
+        ? "Bybit Demo Futures подключён · ключи сохранены на сервере"
         : (data.error || "Bybit Demo Futures ещё не подключён");
       if (remove) remove.hidden = !data.configured;
     } catch (error) {
