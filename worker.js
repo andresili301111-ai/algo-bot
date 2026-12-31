@@ -202,12 +202,13 @@ async function ensureDemoStop(c,env,symbol,side,stopLoss,orderLinkId){
  if(!position){
   const r=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId});
   const order=(r.list||[])[0];
+  const state=await demoState(env);state.running=false;state.pausedAt=new Date().toISOString();await putDemoState(env,state);
   if(order&&["New","PartiallyFilled","Untriggered"].includes(order.orderStatus)){
    await bybitDemoPrivatePost(c,"/v5/order/cancel",{category:"linear",symbol,orderLinkId});
-   throw new Error("Ордер не исполнился сразу; он отменён, новые входы остановлены.");
+   throw new Error("Ордер не исполнился сразу; он отменён, движок остановлен.");
   }
-  if(order&&order.orderStatus==="Filled")throw new Error("Bybit подтвердил исполнение, но позиция пока не появилась в API. Прикреплённый Stop Loss отправлен вместе с ордером; проверьте позицию в Demo.");
-  throw new Error("Не удалось подтвердить позицию после ордера. Повторный вход заблокирован.");
+  if(order&&order.orderStatus==="Filled")throw new Error("Bybit подтвердил исполнение, но позиция пока не появилась в API. Stop Loss был отправлен вместе с ордером; движок остановлен, проверьте позицию в Demo.");
+  throw new Error("Не удалось подтвердить позицию после ордера. Движок остановлен.");
  }
  if(Number(position.stopLoss)>0)return true;
  try{
@@ -237,9 +238,9 @@ async function demoExecute(c,env,b){
  let ins=await demoPublicGet("/v5/market/instruments-info",{category:"linear",symbol:b.symbol}),it=(ins.list||[])[0],lot=it&&it.lotSizeFilter,pf=it&&it.priceFilter;if(!lot||!pf)throw new Error("Bybit не вернул lot/tick filters.");
  let step=Number(lot.qtyStep),qtyN=Math.floor((notional/entry)/step)*step,qty=qtyN.toFixed(Math.min(12,(String(lot.qtyStep).split(".")[1]||"").length));if(qtyN<Number(lot.minOrderQty)||qtyN*entry<Number(lot.minNotionalValue||0))throw new Error("Объём ниже минимального ордера Bybit.");
  let tick=Number(pf.tickSize),stopN=(b.side==="long"?Math.floor(stop/tick):Math.ceil(stop/tick))*tick,stopLoss=stopN.toFixed(Math.min(12,(String(pf.tickSize).split(".")[1]||"").length)),link=("ab"+b.symbol+(b.side==="long"?"L":"S")+Number(b.candleStart).toString(36)).slice(0,36);
- let old=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link});if((old.list||[]).length)return {ok:true,duplicate:true,order:(old.list||[])[0].orderId,orderLinkId:link};
+ let old=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link});if((old.list||[]).length){await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);return {ok:true,duplicate:true,order:(old.list||[])[0].orderId,orderLinkId:link,stopLossVerified:true};}
  let orderBody={category:"linear",symbol:b.symbol,side:b.side==="long"?"Buy":"Sell",orderType:"Market",qty,positionIdx:0,orderLinkId:link,tpslMode:"Full",stopLoss,slTriggerBy:"MarkPrice"};
- let order;try{order=await bybitDemoPrivatePost(c,"/v5/order/create",orderBody);}catch(e){let check=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link}).catch(()=>({list:[]}));if((check.list||[]).length)return {ok:true,recovered:true,order:(check.list||[])[0].orderId,orderLinkId:link};throw e;}
+ let order;try{order=await bybitDemoPrivatePost(c,"/v5/order/create",orderBody);}catch(e){let check=await bybitDemoPrivateGet(c,"/v5/order/realtime",{category:"linear",orderLinkId:link}).catch(()=>({list:[]}));if((check.list||[]).length){await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);return {ok:true,recovered:true,order:(check.list||[])[0].orderId,orderLinkId:link,stopLossVerified:true};}throw e;}
  await ensureDemoStop(c,env,b.symbol,b.side,stopLoss,link);
  return {ok:true,environment:"BYBIT_DEMO",symbol:b.symbol,side:b.side,orderId:order.orderId,orderLinkId:link,qty,leverage:100,margin:stake,notional,stopLoss,stopLossVerified:true,estimatedStopLoss:loss,dayPnl:day};
 }
