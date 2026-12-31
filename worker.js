@@ -320,7 +320,7 @@ async function manageDemoPositions(c,env){
  try{snapshot=await demoSnapshot(c);}
  catch(error){state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="account_snapshot_failed: "+String(error.message||error);await putDemoState(env,state);throw new Error("Данные аккаунта недоступны: торговля остановлена. Биржевые Stop Loss остаются активными. "+String(error.message||error));}
  let dayPnl;
- try{dayPnl=await demoDailyPnl(c,snapshot.positions);}
+ try{dayPnl=await demoDayPnl(c,snapshot.positions);}
  catch(error){
   state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="daily_pnl_unavailable: "+String(error.message||error);await putDemoState(env,state);
   for(const p of snapshot.positions.filter(p=>owned[p.symbol]))actions.push({...await closeDemoPosition(c,env,p,"safety_exit"),safetyReason:"daily_pnl_unavailable",detail:String(error.message||error)});
