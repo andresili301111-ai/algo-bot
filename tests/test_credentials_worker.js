@@ -102,10 +102,33 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       headers: { Origin: "https://bot.example", Cookie: cookie, "Content-Type": "application/json" },
       body: JSON.stringify({ apiKey, apiSecret })
     }), env);
-    const unsafeBody = await unsafePermissions.json();
-    assert.equal(unsafePermissions.status, 400);
-    assert.match(unsafeBody.error, /Spot/);
-    assert.equal(values.has("bybit-demo"), false);
+    const additionalScopesBody = await unsafePermissions.json();
+    assert.equal(unsafePermissions.status, 200, JSON.stringify(additionalScopesBody));
+    assert.equal(additionalScopesBody.configured, true);
+    assert.equal(additionalScopesBody.futuresTradeAvailable, true);
+    assert.deepEqual(additionalScopesBody.permissions.Spot, ["SpotTrade"]);
+    assert.equal(values.has("bybit-demo"), true, "valid keys with additional Spot permissions must be accepted");
+    assert(!values.get("bybit-demo").includes(apiSecret), "secret remains encrypted when extra scopes are present");
+    const removeAdditionalScopes = await worker.fetch(new Request("https://bot.example/credentials/remove", {
+      method: "DELETE",
+      headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    assert.equal(removeAdditionalScopes.status, 200);
+    bybitResult = { readOnly: 1, permissions: { ContractTrade: [], Spot: ["SpotTrade"], Wallet: [] } };
+    const readonlyKey = await worker.fetch(new Request("https://bot.example/credentials/save", {
+      method: "POST",
+      headers: { Origin: "https://bot.example", Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKey, apiSecret })
+    }), env);
+    const readonlyBody = await readonlyKey.json();
+    assert.equal(readonlyKey.status, 200, JSON.stringify(readonlyBody));
+    assert.equal(readonlyBody.configured, true);
+    assert.equal(readonlyBody.futuresTradeAvailable, false);
+    assert.equal(readonlyBody.readOnly, true);
+    await worker.fetch(new Request("https://bot.example/credentials/remove", {
+      method: "DELETE",
+      headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
     bybitResult = null;
 
     bybitCode = 10004;
@@ -144,7 +167,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
 
     const unauthorized = await worker.fetch(new Request("https://bot.example/credentials/status"), env);
     assert.equal(unauthorized.status, 401);
-    console.log("credentials worker OK: HMAC/RSA signatures, server-time sync, Demo endpoint, encrypted KV, permissions, status, removal and 10004 diagnostics");
+    console.log("credentials worker OK: HMAC/RSA signatures, server-time sync, Demo endpoint, encrypted KV, arbitrary permission scopes, read-only keys, futures eligibility, status, removal and 10004 diagnostics");
   } finally {
     global.fetch = originalFetch;
   }
