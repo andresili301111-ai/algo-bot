@@ -25,8 +25,8 @@ pre{border:1px solid #444;padding:12px;white-space:pre-wrap;word-break:break-wor
   <form id="credentials-form">
     <label for="api-key">API Key</label>
     <input id="api-key" name="apiKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="256">
-    <label for="api-secret">API Secret (HMAC)</label>
-    <textarea id="api-secret" name="apiSecret" autocomplete="off" required maxlength="256" rows="3" placeholder="Системный HMAC API Secret из Demo Trading"></textarea>
+    <label for="api-secret">API Secret (HMAC) или RSA Private Key</label>
+    <textarea id="api-secret" name="apiSecret" autocomplete="off" required maxlength="16384" rows="3" placeholder="Системный HMAC Secret или незашифрованный RSA PEM"></textarea>
     <button id="toggle-secret" type="button">Показать Secret</button>
     <button id="credentials-submit" type="submit">Проверить и сохранить ключи</button>
     <button id="remove-credentials" type="button" class="danger" hidden>Удалить сохранённые ключи</button>
