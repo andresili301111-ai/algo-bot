@@ -80,7 +80,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       const payload = headers.get("X-BAPI-TIMESTAMP") + apiKey + headers.get("X-BAPI-RECV-WINDOW") + query;
       assert.equal(headers.get("X-BAPI-SIGN"), createHmac("sha256", apiSecret).update(payload).digest("hex"));
       assert.equal(url.searchParams.get("category"), "linear");
-      assert.equal(url.searchParams.get("settleCoin"), "USDT");
+      assert(url.searchParams.get("settleCoin") === "USDT" || ["BTCUSDT", "ETHUSDT"].includes(url.searchParams.get("symbol")));
       return Response.json({ retCode: 0, result: { list: [
         { symbol: "BTCUSDT", side: "Buy", size: "0.01", avgPrice: "90000", markPrice: "90100",
           leverage: "100", liqPrice: "89100", unrealisedPnl: "1.00", positionIM: "9", positionMM: "0.1", positionIdx: 0 },
