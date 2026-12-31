@@ -147,6 +147,8 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     assert.equal(status.status, 200);
     assert.equal(statusBody.configured, true);
     assert.equal(statusBody.engineConfigured, true, "the native Worker execution engine is available");
+    assert.equal(statusBody.futuresTradeAvailable, true);
+    assert.equal(statusBody.withdrawPermission, false);
     assert(!JSON.stringify(statusBody).includes(apiSecret), "status must never return API secret");
     const accountResponse = await worker.fetch(new Request("https://bot.example/demo/account", {
       headers: { Cookie: cookie }
@@ -213,6 +215,24 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       headers: { Origin: "https://bot.example", Cookie: cookie }
     }), env);
     assert.equal(removeAdditionalScopes.status, 200);
+    bybitResult = { readOnly: 0, permissions: { ContractTrade: ["Order", "Position"], Wallet: ["Withdraw"] } };
+    const withdrawSave = await worker.fetch(new Request("https://bot.example/credentials/save", {
+      method: "POST",
+      headers: { Origin: "https://bot.example", Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKey, apiSecret })
+    }), env);
+    const withdrawBody = await withdrawSave.json();
+    assert.equal(withdrawSave.status, 200);
+    assert.equal(withdrawBody.withdrawPermission, true);
+    assert.equal(withdrawBody.futuresTradeAvailable, false);
+    const blockedStart = await worker.fetch(new Request("https://bot.example/demo/start", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    assert.equal(blockedStart.status, 409);
+    assert.match((await blockedStart.json()).error, /Withdraw/);
+    await worker.fetch(new Request("https://bot.example/credentials/remove", {
+      method: "DELETE", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
     bybitResult = { readOnly: 1, permissions: { ContractTrade: [], Spot: ["SpotTrade"], Wallet: [] } };
     const readonlyKey = await worker.fetch(new Request("https://bot.example/credentials/save", {
       method: "POST",
