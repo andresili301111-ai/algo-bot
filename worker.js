@@ -99,7 +99,7 @@ function encodeBybitQuery(params){
   .map(([k,v])=>encodeURIComponent(k)+"="+encodeURIComponent(String(v))).join("&");
 }
 async function bybitDemoPrivateGet(credentials,path,params={}){
- if(!/^\\/v5\\/(account|position)\\/[a-z0-9/-]+$/.test(path))throw new Error("Недопустимый приватный endpoint.");
+ if(!/^\/v5\/(account|position)\/[a-z0-9/-]+$/.test(path))throw new Error("Недопустимый приватный endpoint.");
  const query=encodeBybitQuery(params), recvWindow="10000";
  for(let attempt=0;attempt<2;attempt++){
   const timestamp=String(Math.trunc(await bybitDemoServerTime()));
