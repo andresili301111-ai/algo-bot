@@ -22,6 +22,34 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
   let signatureMode = "HMAC";
   let rsaPublicKey = null;
   let signedRequestChecked = false;
+  let positionRows = [
+    { symbol: "BTCUSDT", side: "Buy", size: "0.01", avgPrice: "90000", markPrice: "90100",
+      leverage: "100", liqPrice: "89100", unrealisedPnl: "1.00", positionIM: "9", positionMM: "0.1", positionIdx: 0 },
+    { symbol: "ETHUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 }
+  ];
+  let orderRows = [];
+  let lastOrderBody = null;
+  const orderBodies = [];
+  let marketMarkPrice = "102.02";
+  let marketCandleStart15 = 0;
+  function makeMarketCandles(interval) {
+    const duration = Number(interval) * 60000;
+    const lastStart = Math.floor(Date.now() / duration) * duration - duration;
+    const rows = [];
+    for (let i = 0; i < 250; i++) {
+      const start = lastStart - (249 - i) * duration;
+      const close = 100 + i * 0.008 + (i % 2 ? 0.025 : -0.025);
+      const open = i % 2 ? close - 0.015 : close + 0.015;
+      rows.push([String(start), String(open), String(Math.max(open, close) + 0.04),
+        String(Math.min(open, close) - 0.04), String(close), "100", "10000"]);
+    }
+    const priorHigh = Math.max(...rows.slice(-21, -1).map(row => Number(row[2])));
+    const open = priorHigh + 0.005, close = priorHigh + 0.12;
+    rows[249] = [String(lastStart), String(open), String(close + 0.02),
+      String(open - 0.02), String(close), "200", "20000"];
+    if (String(interval) === "15") marketCandleStart15 = lastStart;
+    return rows.reverse();
+  }
   const values = new Map();
   const env = {
     APP_ACCESS_PASSWORD: "test-site-password",
@@ -36,9 +64,57 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
 
   global.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url);
+    if (url.hostname === "api.bybit.com") {
+      if (url.pathname === "/v5/market/instruments-info") {
+        assert.equal(url.searchParams.get("category"), "linear");
+        return Response.json({ retCode: 0, result: { list: [{
+          leverageFilter: { maxLeverage: "100" },
+          lotSizeFilter: { qtyStep: "0.001", minOrderQty: "0.001", minNotionalValue: "5", maxMktOrderQty: "100" },
+          priceFilter: { tickSize: "0.01" }
+        }] } });
+      }
+      if (url.pathname === "/v5/market/kline") {
+        return Response.json({ retCode: 0, result: { list: makeMarketCandles(url.searchParams.get("interval")) } });
+      }
+      if (url.pathname === "/v5/market/orderbook") {
+        const bids = Array.from({ length: 10 }, (_, i) => [String(102 - i * 0.01), "120"]);
+        const asks = Array.from({ length: 10 }, (_, i) => [String(102.02 + i * 0.01), "100"]);
+        return Response.json({ retCode: 0, result: { ts: String(Date.now()), b: bids, a: asks } });
+      }
+      if (url.pathname === "/v5/market/recent-trade") {
+        const now = Date.now();
+        return Response.json({ retCode: 0, result: { list: [
+          { price: "102.01", size: "10", side: "Buy", time: String(now - 1000) },
+          { price: "102.01", size: "3", side: "Sell", time: String(now - 2000) }
+        ] } });
+      }
+      if (url.pathname === "/v5/market/tickers") {
+        return Response.json({ retCode: 0, result: { list: [{ fundingRate: "0.0001", markPrice: marketMarkPrice }] } });
+      }
+      if (url.pathname === "/v5/market/risk-limit") {
+        return Response.json({ retCode: 0, result: { list: [
+          { riskLimitValue: "1000000", maxLeverage: "100", maintenanceMargin: "0.5" }
+        ] } });
+      }
+      throw new Error("Unexpected public Bybit endpoint: " + url.pathname);
+    }
     if (url.hostname !== "api-demo.bybit.com") throw new Error("Unexpected upstream: " + url.hostname);
     if (url.pathname === "/v5/market/time") {
       return Response.json({ retCode: 0, time: Date.now() });
+    }
+    if (url.pathname === "/v5/account/info") {
+      return Response.json({ retCode: 0, result: { marginMode: "ISOLATED_MARGIN" } });
+    }
+    if (url.pathname === "/v5/position/set-leverage") {
+      const headers = new Headers(init.headers || {});
+      const body = String(init.body || "");
+      const payload = headers.get("X-BAPI-TIMESTAMP") + apiKey + headers.get("X-BAPI-RECV-WINDOW") + body;
+      assert.equal(headers.get("X-BAPI-SIGN"), createHmac("sha256", apiSecret).update(payload).digest("hex"));
+      const requestBody = JSON.parse(body);
+      assert.equal(requestBody.category, "linear");
+      assert.equal(requestBody.buyLeverage, "100");
+      assert.equal(requestBody.sellLeverage, "100");
+      return Response.json({ retCode: 0, result: {} });
     }
     if (url.pathname === "/v5/account/wallet-balance") {
       const headers = new Headers(init.headers || {});
@@ -59,12 +135,47 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       const payload = headers.get("X-BAPI-TIMESTAMP") + apiKey + headers.get("X-BAPI-RECV-WINDOW") + query;
       assert.equal(headers.get("X-BAPI-SIGN"), createHmac("sha256", apiSecret).update(payload).digest("hex"));
       assert.equal(url.searchParams.get("category"), "linear");
-      assert.equal(url.searchParams.get("settleCoin"), "USDT");
-      return Response.json({ retCode: 0, result: { list: [
-        { symbol: "BTCUSDT", side: "Buy", size: "0.01", avgPrice: "90000", markPrice: "90100",
-          leverage: "100", liqPrice: "89100", unrealisedPnl: "1.00", positionIM: "9", positionMM: "0.1", positionIdx: 0 },
-        { symbol: "ETHUSDT", side: "Sell", size: "0", avgPrice: "0" }
-      ] } });
+      assert(url.searchParams.get("settleCoin") === "USDT" || ["BTCUSDT", "ETHUSDT"].includes(url.searchParams.get("symbol")));
+      return Response.json({ retCode: 0, result: { list: positionRows } });
+    }
+    if (url.pathname === "/v5/position/closed-pnl") {
+      return Response.json({ retCode: 0, result: { list: [], nextPageCursor: "" } });
+    }
+    if (url.pathname === "/v5/order/realtime") {
+      return Response.json({ retCode: 0, result: { list: orderRows.filter(row => row.orderLinkId === url.searchParams.get("orderLinkId")) } });
+    }
+    if (url.pathname === "/v5/order/create") {
+      const headers = new Headers(init.headers || {});
+      const body = String(init.body || "");
+      const payload = headers.get("X-BAPI-TIMESTAMP") + apiKey + headers.get("X-BAPI-RECV-WINDOW") + body;
+      assert.equal(headers.get("X-BAPI-SIGN"), createHmac("sha256", apiSecret).update(payload).digest("hex"));
+      lastOrderBody = JSON.parse(body);
+      orderBodies.push(lastOrderBody);
+      assert.equal(lastOrderBody.category, "linear");
+      assert.equal(lastOrderBody.orderType, "Market");
+      assert.equal(lastOrderBody.positionIdx, 0);
+      assert.equal(lastOrderBody.slippageToleranceType, "Percent");
+      assert.equal(lastOrderBody.slippageTolerance, "0.02");
+      if (lastOrderBody.reduceOnly === true) {
+        assert.equal(lastOrderBody.side, "Sell");
+        orderRows.push({ orderId: "demo-close-1", orderLinkId: lastOrderBody.orderLinkId, orderStatus: "Filled" });
+        positionRows = [
+          { symbol: "BTCUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 },
+          { symbol: "ETHUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 }
+        ];
+        return Response.json({ retCode: 0, result: { orderId: "demo-close-1", orderLinkId: lastOrderBody.orderLinkId } });
+      }
+      assert.equal(lastOrderBody.tpslMode, "Full");
+      assert.equal(lastOrderBody.slTriggerBy, "MarkPrice");
+      assert(Number(lastOrderBody.stopLoss) > 0);
+      positionRows = [
+        { symbol: "BTCUSDT", side: "Buy", size: lastOrderBody.qty, avgPrice: "102.02", markPrice: marketMarkPrice,
+          leverage: "100", liqPrice: "101.50", unrealisedPnl: "0", positionIM: "12.75", positionMM: "0.1",
+          positionIdx: 0, stopLoss: lastOrderBody.stopLoss, createdTime: String(Date.now()), positionValue: "1275" },
+        { symbol: "ETHUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 }
+      ];
+      orderRows.push({ orderId: "demo-order-1", orderLinkId: lastOrderBody.orderLinkId, orderStatus: "Filled" });
+      return Response.json({ retCode: 0, result: { orderId: "demo-order-1", orderLinkId: lastOrderBody.orderLinkId } });
     }
     if (url.pathname === "/v5/user/query-api") {
       const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
@@ -109,6 +220,15 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     assert.equal(signedRequestChecked, true);
     assert.equal(values.has("bybit-demo"), true);
     assert(!values.get("bybit-demo").includes(apiSecret), "secret must be encrypted in KV");
+    const prematureOrder = await worker.fetch(new Request("https://bot.example/demo/tick", {
+      method: "POST",
+      headers: { Origin: "https://bot.example", Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ symbol: "BTCUSDT", side: "long", candleStart: Date.now() })
+    }), env);
+    const prematureBody = await prematureOrder.json();
+    assert.equal(prematureOrder.status, 409);
+    assert.match(prematureBody.error, /остановлен/i, "orders must be blocked until explicit Start");
+
 
     const status = await worker.fetch(new Request("https://bot.example/credentials/status", {
       headers: { Cookie: cookie }
@@ -116,7 +236,9 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     const statusBody = await status.json();
     assert.equal(status.status, 200);
     assert.equal(statusBody.configured, true);
-    assert.equal(statusBody.engineConfigured, false, "credentials must not imply a deployed trading engine");
+    assert.equal(statusBody.engineConfigured, true, "the native Worker execution engine is available");
+    assert.equal(statusBody.futuresTradeAvailable, true);
+    assert.equal(statusBody.withdrawPermission, false);
     assert(!JSON.stringify(statusBody).includes(apiSecret), "status must never return API secret");
     const accountResponse = await worker.fetch(new Request("https://bot.example/demo/account", {
       headers: { Cookie: cookie }
@@ -137,6 +259,60 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     assert.equal(positionsBody.positions.length, 1, "zero-sized positions must be filtered");
     assert.equal(positionsBody.positions[0].symbol, "BTCUSDT");
     assert(!JSON.stringify(positionsBody).includes(apiSecret), "positions response must never expose API secret");
+    const startResponse = await worker.fetch(new Request("https://bot.example/demo/start", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    const startBody = await startResponse.json();
+    assert.equal(startResponse.status, 200, JSON.stringify(startBody));
+    assert.equal(startBody.running, true);
+    assert.equal(startBody.environment, "BYBIT_DEMO");
+    positionRows = [
+      { symbol: "BTCUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 },
+      { symbol: "ETHUSDT", side: "", size: "0", avgPrice: "0", positionIdx: 0 }
+    ];
+    makeMarketCandles("15");
+    const tickResponse = await worker.fetch(new Request("https://bot.example/demo/tick", {
+      method: "POST",
+      headers: { Origin: "https://bot.example", Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ symbol: "BTCUSDT", side: "long", candleStart: marketCandleStart15 })
+    }), env);
+    const tickBody = await tickResponse.json();
+    assert.equal(tickResponse.status, 200, JSON.stringify(tickBody));
+    assert.equal(tickBody.environment, "BYBIT_DEMO");
+    assert.equal(tickBody.stopLossVerified, true);
+    assert.equal(tickBody.leverage, 100);
+    assert.equal(tickBody.orderId, "demo-order-1");
+    assert(lastOrderBody && lastOrderBody.stopLoss, "a Demo market order with an attached exchange Stop Loss must be sent");
+    assert.equal(orderBodies[0].reduceOnly, undefined);
+    const firstHeartbeat = await worker.fetch(new Request("https://bot.example/demo/heartbeat", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    const firstHeartbeatBody = await firstHeartbeat.json();
+    assert.equal(firstHeartbeat.status, 200, JSON.stringify(firstHeartbeatBody));
+    assert.equal(firstHeartbeatBody.managed.length, 0, JSON.stringify(firstHeartbeatBody));
+    marketMarkPrice = "103.00";
+    positionRows[0].markPrice = marketMarkPrice;
+    positionRows[0].unrealisedPnl = "12.00";
+    const profitHeartbeat = await worker.fetch(new Request("https://bot.example/demo/heartbeat", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    const profitBody = await profitHeartbeat.json();
+    assert.equal(profitHeartbeat.status, 200, JSON.stringify(profitBody));
+    assert.equal(profitBody.managed[0].status, "closed");
+    assert.equal(profitBody.managed[0].reason, "net_take_profit_after_costs");
+    assert.equal(lastOrderBody.reduceOnly, true, "position exits must be reduce-only");
+    assert.equal(lastOrderBody.orderType, "Market");
+    assert.equal(positionRows[0].size, "0");
+    const engineStatus = await worker.fetch(new Request("https://bot.example/demo/status", {
+      headers: { Cookie: cookie }
+    }), env);
+    assert.equal((await engineStatus.json()).running, true);
+    const pauseResponse = await worker.fetch(new Request("https://bot.example/demo/pause", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    assert.equal(pauseResponse.status, 200);
+    assert.equal((await pauseResponse.json()).running, false);
+
 
 
     const remove = await worker.fetch(new Request("https://bot.example/credentials/remove", {
@@ -166,6 +342,24 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
       headers: { Origin: "https://bot.example", Cookie: cookie }
     }), env);
     assert.equal(removeAdditionalScopes.status, 200);
+    bybitResult = { readOnly: 0, permissions: { ContractTrade: ["Order", "Position"], Wallet: ["Withdraw"] } };
+    const withdrawSave = await worker.fetch(new Request("https://bot.example/credentials/save", {
+      method: "POST",
+      headers: { Origin: "https://bot.example", Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKey, apiSecret })
+    }), env);
+    const withdrawBody = await withdrawSave.json();
+    assert.equal(withdrawSave.status, 200);
+    assert.equal(withdrawBody.withdrawPermission, true);
+    assert.equal(withdrawBody.futuresTradeAvailable, false);
+    const blockedStart = await worker.fetch(new Request("https://bot.example/demo/start", {
+      method: "POST", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
+    assert.equal(blockedStart.status, 409);
+    assert.match((await blockedStart.json()).error, /Withdraw/);
+    await worker.fetch(new Request("https://bot.example/credentials/remove", {
+      method: "DELETE", headers: { Origin: "https://bot.example", Cookie: cookie }
+    }), env);
     bybitResult = { readOnly: 1, permissions: { ContractTrade: [], Spot: ["SpotTrade"], Wallet: [] } };
     const readonlyKey = await worker.fetch(new Request("https://bot.example/credentials/save", {
       method: "POST",

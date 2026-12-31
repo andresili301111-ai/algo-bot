@@ -32,9 +32,11 @@
       });
       const data = await readResponse(response);
       status.textContent = data.configured
-        ? (data.engineConfigured
-          ? "Ключ Bybit Demo проверен и сохранён · торговый движок подключён"
-          : "Ключ Bybit Demo проверен и сохранён · торговый движок пока не подключён")
+        ? (data.withdrawPermission
+          ? "Ключ сохранён, но торговля заблокирована: отключите разрешение Withdraw."
+          : data.futuresTradeAvailable
+            ? "Ключ Bybit Demo проверен · разрешение на Futures Demo подтверждено"
+            : "Ключ действителен, но нужны Contract Trade: Order и Position.")
         : (data.error || "Bybit Demo Futures ещё не подключён");
       if (remove) remove.hidden = !data.configured;
     } catch (error) {
@@ -101,11 +103,12 @@
     }
   });
 
-  async function demoRequest(path) {
+  async function demoRequest(path, method = "GET", body) {
     const response = await fetch("/demo/" + path, {
-      method: "GET", cache: "no-store", credentials: "same-origin",
-      headers: { "Accept": "application/json" },
-      signal: AbortSignal.timeout(15000)
+      method, cache: "no-store", credentials: "same-origin",
+      headers: { "Accept": "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(30000)
     });
     const raw = await response.text();
     let data;
@@ -117,10 +120,15 @@
   async function refreshEngineState() {
     if (!engineState) return;
     try {
-      const account = await demoRequest("account");
-      engineState.textContent = "Bybit Demo подключён · USDT equity: " +
+      const [account, engine] = await Promise.all([demoRequest("account"), demoRequest("status")]);
+      engineState.textContent = "Bybit Demo · USDT equity: " +
         (account.totalEquity ?? "н/д") + " · доступно: " +
-        (account.totalAvailableBalance ?? "н/д") + " USDT";
+        (account.totalAvailableBalance ?? "н/д") + " USDT · " +
+        (engine.running
+          ? (window.isTradingEnabled && window.isTradingEnabled()
+            ? "ТОРГОВЛЯ ЗАПУЩЕНА"
+            : "Нажмите «Запустить», чтобы возобновить цикл в этой вкладке")
+          : "ПАУЗА");
     } catch (error) {
       engineState.textContent = error.message;
     }
@@ -131,8 +139,17 @@
     const view = button.dataset.engineView;
     button.disabled = true;
     try {
-      if (action === "start" || action === "pause" || action === "panic") {
-        show("Размещение и управление ордерами пока не подключено. Торговый запуск заблокирован; запросы к Freqtrade отключены.");
+      if (action === "start") {
+        const result = await demoRequest("start", "POST");
+        if (window.setTradingEnabled) window.setTradingEnabled(true);
+        show({ message: "Bybit Demo Futures запущен. Серверная проверка пройдена.", ...result });
+        if (window.triggerTradingScan) window.triggerTradingScan();
+      } else if (action === "pause") {
+        const result = await demoRequest("pause", "POST");
+        if (window.setTradingEnabled) window.setTradingEnabled(false);
+        show(result);
+      } else if (action === "panic") {
+        show("Аварийное закрытие отключено: защитные стопы на бирже остаются активными. Для остановки новых входов нажмите «Пауза».");
       } else if (view === "balance") {
         show(await demoRequest("account"));
       } else if (view === "status") {

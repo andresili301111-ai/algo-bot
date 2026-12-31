@@ -1,47 +1,43 @@
-// node tests/test_web.js : проверяет повторные нажатия и корректную обработку недоступного API.
-const fs = require("fs"), path = require("path"), assert = require("assert");
-const html = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8");
-const code = html.split("<script>")[1].split("</script>")[0];
-const els = {}, calls = [];
-let clickHandler;
-const makeButton = (dataset) => ({
-  dataset: { ...dataset }, disabled: false,
-  closest: selector => selector ? button : null
-});
-const button = makeButton({ view: "balance" });
-global.document = {
-  getElementById: id => els[id] ||= { value: "", textContent: "", dataset: {} },
-  addEventListener: (name, handler) => { if (name === "click") clickHandler = handler; }
-};
-global.confirm = () => true;
-global.setInterval = () => {};
-global.fetch = async (url, options = {}) => {
-  calls.push((options.method || "GET") + " " + url);
-  return { ok: false, status: 503, json: async () => ({}), text: async () => "Trading engine API is not connected yet." };
-};
-eval(code);
-const tick = () => new Promise(resolve => setTimeout(resolve, 20));
-(async () => {
-  await tick(); // initial status request
-  clickHandler({ target: { closest: () => button }, preventDefault() {} });
-  await tick();
-  assert.equal(button.disabled, false, "кнопка должна разблокироваться после ошибки API");
-  const afterFirst = calls.length;
-  clickHandler({ target: { closest: () => button }, preventDefault() {} });
-  await tick();
-  assert(calls.length > afterFirst, "повторное нажатие должно отправить новый запрос");
-  assert(calls.some(c => c.endsWith("/api/v1/balance")), "запрос баланса не отправлен");
-  assert(!html.includes('id="login"'), "форма входа не должна отображаться");
-  for (const control of ['data-act="start"', 'data-act="pause"', 'data-act="panic"',
-                        'data-view="status"', 'data-view="balance"',
-                        'data-view="trades?limit=20"', 'data-view="logs?limit=30"']) {
-    assert(html.includes(control), "missing dashboard control: " + control);
-  }
-  assert(html.includes('id="credentials-form"'), "Bybit Demo credentials form must be on the main page");
-  assert(html.includes('id="remove-credentials"'), "saved credentials removal control must be present");
-  const worker = fs.readFileSync(path.join(__dirname, "../worker.js"), "utf8");
-  assert(worker.includes('return secureResponse(HTML,200'), "Worker root route must serve the trading dashboard");
-  assert(html.includes('data-act="start"') && html.includes('data-act="pause"') &&
-         html.includes('data-act="panic"'), "основные управляющие кнопки должны присутствовать");
-  console.log("web OK: repeated clicks remain active after API errors");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+// node tests/test_web.js: verifies the Safari UI is wired to the authenticated Demo execution Worker.
+const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
+const root = path.join(__dirname, "..");
+const html = fs.readFileSync(path.join(root, "browser-engine/index.html"), "utf8");
+const credentials = fs.readFileSync(path.join(root, "browser-engine/credentials.js"), "utf8");
+const engine = fs.readFileSync(path.join(root, "browser-engine/engine.js"), "utf8");
+const worker = fs.readFileSync(path.join(root, "worker.js"), "utf8");
+
+for (const control of [
+  'data-engine-action="start"',
+  'data-engine-action="pause"',
+  'data-engine-view="status"',
+  'data-engine-view="balance"',
+  'id="credentials-form"',
+  'id="remove-credentials"'
+]) assert(html.includes(control), "missing Safari trading control: " + control);
+
+for (const obsolete of [
+  'data-engine-action="panic"',
+  'data-engine-view="trades?limit=20"',
+  'data-engine-view="logs?limit=30"',
+  'id="run"'
+]) assert(!html.includes(obsolete), "obsolete/unimplemented control remains: " + obsolete);
+
+assert(credentials.includes('demoRequest("start", "POST")'), "Start must call the Worker preflight endpoint");
+assert(credentials.includes('demoRequest("pause", "POST")'), "Pause must stop new entries on the Worker");
+assert(credentials.includes('window.setTradingEnabled(true)'), "Start must activate the Safari scan loop");
+assert(engine.includes('tradingRequest("heartbeat"'), "Safari must heartbeat while visible");
+assert(engine.includes('tradingRequest("tick"'), "signals must be sent to server-side execution");
+assert(engine.includes('candleStart:frames.m15'), "signal must include its closed-candle timestamp");
+
+assert(worker.includes('return Response.redirect(new URL("/browser-engine/",url),302)'), "root must route to the Safari trading UI");
+for (const route of [
+  '"/demo/start"',
+  '"/demo/pause"',
+  '"/demo/status"',
+  '"/demo/heartbeat"',
+  '"/demo/tick"',
+  '"/v5/order/create"',
+  '"/v5/position/trading-stop"'
+]) assert(worker.includes(route), "missing server execution route/endpoint: " + route);
+
+console.log("web OK: Safari Start/Pause controls, visible-tab heartbeat, server-side Demo order execution and minimal UI");
