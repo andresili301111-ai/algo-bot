@@ -1,4 +1,5 @@
 name: CI
+# Run credential-auth regression coverage on fix branches.
 
 on:
   push:
