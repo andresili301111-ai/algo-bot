@@ -78,6 +78,7 @@ const workerUrl = "data:text/javascript;base64," + Buffer.from(source).toString(
     const statusBody = await status.json();
     assert.equal(status.status, 200);
     assert.equal(statusBody.configured, true);
+    assert.equal(statusBody.engineConfigured, false, "credentials must not imply a deployed trading engine");
     assert(!JSON.stringify(statusBody).includes(apiSecret), "status must never return API secret");
 
     const remove = await worker.fetch(new Request("https://bot.example/credentials/remove", {
