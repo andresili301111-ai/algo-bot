@@ -97,7 +97,7 @@ function evaluateSignals(m15, h1, h4, micro) {
   const frames = [m15, h1, h4];
   if (frames.some(x => !x || !x.valid)) return { long: false, short: false, reason: "Нет корректных данных по всем таймфреймам." };
   if (!micro || !micro.valid) return { long: false, short: false, reason: "Анализ заблокирован: микроструктура рынка не прошла проверку." };
-  if (micro.spreadPct > 0.0015) return { long: false, short: false, reason: "Анализ заблокирован: спред выше исследовательского порога 0,15%." };
+  if (micro.spreadPct > 0.0005) return { long: false, short: false, reason: "Анализ заблокирован: спред выше утверждённого лимита риска 0,05%." };
   const x = m15;
   const quality = x.adx >= 22 && x.volume > 0 && x.volumeRatio >= 1.2 && x.atrPct >= 0.0005 && x.atrPct <= 0.008 && x.bodyRatio >= 0.3;
   const longTrend = frames.every(y => y.ema20 > y.ema50 && y.ema50 > y.ema200);
