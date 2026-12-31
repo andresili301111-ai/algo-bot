@@ -323,7 +323,7 @@ async function manageDemoPositions(c,env){
  try{dayPnl=await demoDailyPnl(c,snapshot.positions);}
  catch(error){
   state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="daily_pnl_unavailable: "+String(error.message||error);await putDemoState(env,state);
-  for(const p of snapshot.positions.filter(p=>owned[p.symbol]))actions.push(await closeDemoPosition(c,env,p,"safety_exit"));
+  for(const p of snapshot.positions.filter(p=>owned[p.symbol]))actions.push({...await closeDemoPosition(c,env,p,"safety_exit"),safetyReason:"daily_pnl_unavailable",detail:String(error.message||error)});
   return actions;
  }
  const openBySymbol=new Map(snapshot.positions.map(p=>[p.symbol,p]));
@@ -348,12 +348,12 @@ async function manageDemoPositions(c,env){
    continue;
   }
   if(Number(p.positionIdx)!==0||Math.abs(Number(p.leverage)-DR.lev)>1e-9||!(Number(p.stopLoss)>0)){
-   actions.push(await closeDemoPosition(c,env,p,"safety_exit"));
+   actions.push({...await closeDemoPosition(c,env,p,"safety_exit"),safetyReason:"position_leverage_or_stop_or_mode_check_failed",positionIdx:p.positionIdx,leverage:p.leverage,stopLoss:p.stopLoss});
    continue;
   }
   const entry=Number(p.avgPrice),markFromPosition=Number(p.markPrice),stake=Number(owner.stake)>0?Number(owner.stake):(Number(p.positionIM)>0?Number(p.positionIM):Number(p.positionValue)/DR.lev);
   if(!Number.isFinite(entry)||entry<=0||!Number.isFinite(markFromPosition)||markFromPosition<=0||!Number.isFinite(stake)||stake<=0){
-   actions.push(await closeDemoPosition(c,env,p,"safety_exit"));
+   actions.push({...await closeDemoPosition(c,env,p,"safety_exit"),safetyReason:"invalid_position_price_or_margin",entry:p.avgPrice,mark:p.markPrice,positionIM:p.positionIM,positionValue:p.positionValue});
    continue;
   }
   let ticker={};
