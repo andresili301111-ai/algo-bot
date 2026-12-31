@@ -316,6 +316,7 @@ async function closeDemoPosition(c,env,position,reason){
 }
 async function manageDemoPositions(c,env){
  let state=await demoState(env),owned=state.botPositions||{},symbols=Object.keys(owned),actions=[],snapshot;
+ if(!symbols.length)return actions;
  try{snapshot=await demoSnapshot(c);}
  catch(error){state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="account_snapshot_failed: "+String(error.message||error);await putDemoState(env,state);throw new Error("Данные аккаунта недоступны: торговля остановлена. Биржевые Stop Loss остаются активными. "+String(error.message||error));}
  let dayPnl;
@@ -377,7 +378,7 @@ async function demoExecute(c,env,b){
  let accountInfo=await bybitDemoPrivateGet(c,"/v5/account/info",{});if((accountInfo.marginMode||accountInfo.margin_mode)!=="ISOLATED_MARGIN")throw new Error("Режим Isolated Margin изменён. Новые входы заблокированы.");
  await verifyDemoOneWay(c,b.symbol);
  let m=await demoMarket(b.symbol);if(m.m.time!==Number(b.candleStart)||!(b.side==="long"?m.long:m.short))throw new Error("Серверная перепроверка не подтвердила актуальный сигнал.");
- let s=await demoSnapshot(c),day=await demoDayPnl(c,s.positions);if(day<=-s.equity*DR.day)throw new Error("Достигнут дневной лимит убытка 2%.");
+ let s=await demoSnapshot(c),day=await demoDayPnl(c,s.positions);if(day<=-s.equity*DR.day){state=await demoState(env);state.running=false;state.pausedAt=new Date().toISOString();state.pauseReason="daily_loss_limit";await putDemoState(env,state);throw new Error("Достигнут дневной лимит убытка 2%. Новые входы остановлены.");}
  if(s.positions.length>=DR.maxPos)throw new Error("Уже открыты две позиции.");if(s.positions.some(p=>p.symbol===b.symbol))throw new Error("По инструменту уже есть позиция.");if(s.positions.some(p=>Number(p.positionIdx)!==0))throw new Error("Обнаружен Hedge Mode.");
  let entryPrice=b.side==="long"?m.micro.ask:m.micro.bid;
  let allocated=s.positions.reduce((v,p)=>v+(Number(p.positionIM)>0?Number(p.positionIM):Number(p.positionValue)/100),0),budget=Math.max(0,s.equity*DR.margin-allocated),rawStop=m.m.atr*DR.atrMult/entryPrice;if(rawStop<DR.minStop||rawStop>DR.maxStop)throw new Error("ATR-stop distance вне 0,05–0,30%.");
