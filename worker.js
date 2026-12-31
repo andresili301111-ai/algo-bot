@@ -29,7 +29,22 @@ async function decryptCredentials(env,value){
  return JSON.parse(new TextDecoder().decode(plaintext));
 }
 const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("");
+function concatBytes(...arrays){const size=arrays.reduce((n,a)=>n+a.length,0);const out=new Uint8Array(size);let offset=0;for(const a of arrays){out.set(a,offset);offset+=a.length;}return out;}
+function derLength(length){if(length<128)return Uint8Array.of(length);const bytes=[];for(let n=length;n>0;n=Math.floor(n/256))bytes.unshift(n&255);return Uint8Array.of(0x80|bytes.length,...bytes);}
+function derWrap(tag,content){return concatBytes(Uint8Array.of(tag),derLength(content.length),content);}
 async function bybitSignature(apiSecret,payload){
+ if(apiSecret.includes("-----BEGIN")){
+  const match=apiSecret.match(/-----BEGIN ([A-Z ]+)-----([\\s\\S]*?)-----END \\1-----/);
+  if(!match)throw new Error("RSA Private Key PEM имеет неверный формат.");
+  const keyBytes=bytesFromB64(match[2].replace(/\\s/g,""));
+  let pkcs8=keyBytes;
+  if(match[1]==="RSA PRIVATE KEY"){
+   const algorithm=Uint8Array.of(0x30,0x0d,0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01,0x05,0x00);
+   pkcs8=derWrap(0x30,concatBytes(Uint8Array.of(0x02,0x01,0x00),algorithm,derWrap(0x04,keyBytes)));
+  }else if(match[1]!=="PRIVATE KEY")throw new Error("Поддерживается незашифрованный RSA Private Key в PEM-формате.");
+  const key=await crypto.subtle.importKey("pkcs8",pkcs8,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
+  return toB64(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",key,enc(payload)));
+ }
  const key=await crypto.subtle.importKey("raw",enc(apiSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
  return hex(await crypto.subtle.sign("HMAC",key,enc(payload)));
 }
@@ -106,7 +121,9 @@ async function credentialsRoute(request,env,url){
  if(!body||typeof body!=="object"||Array.isArray(body))return secureJson({error:"Некорректный формат запроса."},400);
  const apiKey=typeof body.apiKey==="string"?body.apiKey.trim():"";
  const apiSecret=typeof body.apiSecret==="string"?body.apiSecret.trim():"";
- if(!apiKey||!apiSecret||apiKey.length>256||apiSecret.length>256||!/^[A-Za-z0-9_-]+$/.test(apiKey)||!/^[A-Za-z0-9_-]+$/.test(apiSecret))return secureJson({error:"Введите корректные API Key и системный HMAC API Secret (до 256 символов, без пробелов)."},400);
+ const rsaKey=apiSecret.includes("-----BEGIN");
+ const rsaMatch=rsaKey?apiSecret.match(/-----BEGIN ([A-Z ]+)-----[\\s\\S]*?-----END \\1-----/):null;
+ if(!apiKey||!apiSecret||apiKey.length>256||apiSecret.length>(rsaKey?16384:256)||!/^[A-Za-z0-9_-]+$/.test(apiKey)||(!rsaKey&&!/^[A-Za-z0-9_-]+$/.test(apiSecret))||(rsaKey&&(!rsaMatch||!["PRIVATE KEY","RSA PRIVATE KEY"].includes(rsaMatch[1]))))return secureJson({error:"Введите API Key и корректный HMAC API Secret либо незашифрованный RSA Private Key в PEM-формате."},400);
  let info;
  try{info=await bybitDemoRequest(apiKey,apiSecret,"/v5/user/query-api");}
  catch(error){return secureJson({error:String(error&&error.message||"Не удалось проверить ключ через Bybit Demo.")},400);}
@@ -117,9 +134,9 @@ async function credentialsRoute(request,env,url){
  if(unexpected.length)return secureJson({error:"Ключ отклонён: лишние разрешения "+unexpected.map(([name])=>name).join(", ")+". Оставьте только Futures Contract Trade."},400);
  if(!contract.includes("Order")||!contract.includes("Position")||contract.some(value=>!["Order","Position"].includes(value)))return secureJson({error:"Нужны только разрешения Contract Trade: Order и Position. Spot, Wallet, переводы и вывод должны быть отключены."},400);
  try{
-  const encrypted=await encryptCredentials(env,{apiKey,apiSecret,market:"linear",product:"USDT_PERPETUAL",permissions:{contractTrade:["Order","Position"]},savedAt:Date.now(),keyType:"HMAC"});
+  const encrypted=await encryptCredentials(env,{apiKey,apiSecret,market:"linear",product:"USDT_PERPETUAL",permissions:{contractTrade:["Order","Position"]},savedAt:Date.now(),keyType:rsaKey?"RSA":"HMAC"});
   await env.DEMO_CREDENTIALS.put("bybit-demo",encrypted);
-  return secureJson({ok:true,configured:true,engineConfigured:Boolean(env.BOT_API_URL),exchange:"Bybit Demo",market:"linear",product:"USDT Perpetual Futures",keyType:"HMAC",permissions:{contractTrade:["Order","Position"]},withdrawals:false,message:"Ключ Bybit Demo проверен и сохранён в зашифрованном виде. Подтверждены права Contract Trade: Order и Position; Wallet/вывод не разрешены."});
+  return secureJson({ok:true,configured:true,engineConfigured:Boolean(env.BOT_API_URL),exchange:"Bybit Demo",market:"linear",product:"USDT Perpetual Futures",keyType:rsaKey?"RSA":"HMAC",permissions:{contractTrade:["Order","Position"]},withdrawals:false,message:"Ключ Bybit Demo проверен и сохранён в зашифрованном виде. Подтверждены права Contract Trade: Order и Position; Wallet/вывод не разрешены."});
  }catch(error){return secureJson({error:"Не удалось безопасно сохранить ключи: "+String(error&&error.message||error)},503);}
 }
 
